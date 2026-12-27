@@ -108,12 +108,44 @@
   .safety span{font-size:12.5px;font-weight:600;background:rgba(255,255,255,.07);
     border:1px solid rgba(255,255,255,.12);padding:7px 12px;border-radius:999px;color:var(--muted)}
   footer{color:var(--muted);font-size:13px;text-align:center;margin-top:28px;font-weight:500}
+
+  /* ícones glassmorphism */
+  .gicon{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;flex:none;position:relative;
+    background:linear-gradient(145deg,rgba(255,255,255,.22),rgba(255,255,255,.05));
+    border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(10px);
+    box-shadow:0 10px 24px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.45),inset 0 -8px 14px rgba(255,255,255,.06)}
+  .gicon::before{content:"";position:absolute;top:3px;left:5px;right:14px;height:42%;border-radius:12px 12px 20px 20px;
+    background:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,0));pointer-events:none}
+  .gicon svg{width:26px;height:26px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.35))}
+  .row.on .gicon{background:linear-gradient(145deg,rgba(94,234,212,.42),rgba(52,211,153,.14));
+    border-color:rgba(94,234,212,.55);box-shadow:0 0 26px rgba(52,211,153,.45),inset 0 1px 0 rgba(255,255,255,.5)}
+  .logo{background:linear-gradient(145deg,rgba(94,234,212,.40),rgba(34,197,94,.12))!important}
+  /* tanque 3D */
+  .tank3d{position:relative;width:118px;height:168px;flex:none;perspective:520px}
+  .cyl{position:absolute;inset:14px 8px 6px;border-radius:0 0 52px 52px/0 0 20px 20px;overflow:hidden;
+    background:linear-gradient(90deg,rgba(255,255,255,.05),rgba(255,255,255,.16) 22%,rgba(255,255,255,.03) 48%,rgba(255,255,255,.13) 78%,rgba(255,255,255,.04));
+    border:1.5px solid rgba(255,255,255,.38);border-top:0;
+    box-shadow:inset 14px 0 22px rgba(255,255,255,.10),inset -16px 0 26px rgba(0,0,0,.28),0 22px 34px rgba(0,0,0,.35)}
+  .cyl .water{position:absolute;left:0;right:0;bottom:0;height:62%;transition:height 1.4s cubic-bezier(.4,0,.2,1);
+    background:linear-gradient(90deg,rgba(2,105,161,.92),rgba(56,189,248,.88) 30%,rgba(125,211,252,.95) 52%,rgba(2,132,199,.92) 82%)}
+  .cyl .water::before{content:"";position:absolute;top:-11px;left:0;right:0;height:22px;border-radius:50%;
+    background:radial-gradient(ellipse at 38% 42%,rgba(224,242,254,.95),rgba(125,211,252,.75) 58%,rgba(2,132,199,.85));
+    box-shadow:inset 0 -4px 8px rgba(2,105,161,.45)}
+  .cyl .shine{position:absolute;top:8px;bottom:14px;left:13px;width:13px;border-radius:99px;z-index:2;
+    background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.06));filter:blur(.4px)}
+  .rim{position:absolute;top:2px;left:8px;right:8px;height:25px;border-radius:50%;z-index:3;
+    border:1.5px solid rgba(255,255,255,.45);
+    background:radial-gradient(ellipse at 50% 46%,rgba(255,255,255,.05) 52%,rgba(255,255,255,.20) 82%,rgba(255,255,255,.34));
+    box-shadow:inset 0 2px 5px rgba(255,255,255,.35),inset 0 -6px 10px rgba(0,0,0,.22)}
+  .tank3d .mark{position:absolute;right:-2px;font-size:9.5px;font-weight:700;color:rgba(255,255,255,.72);z-index:4}
+  .shadow3d{position:absolute;left:14px;right:14px;bottom:-7px;height:15px;border-radius:50%;
+    background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 70%);filter:blur(3px)}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="logo">🌱</div>
+    <div class="logo gicon" id="logoIcon" style="width:54px;height:54px"></div>
     <div><h1>Sit<span>ion</span></h1>
       <div class="sub">Automação inteligente do sítio · poço, reservatório e pomar</div></div>
     <div class="badge"><span class="dot"></span><span id="conn">ESP32 simulado · online</span></div>
@@ -135,8 +167,10 @@
 
     <section class="card"><h2>💧 Reservatório</h2>
       <div class="tank-row">
-        <div class="tank"><div class="water" id="water"></div>
-          <span class="mark" style="top:4%">95%</span><span class="mark" style="bottom:13%">15%</span></div>
+        <div class="tank3d"><div class="shadow3d"></div>
+          <div class="cyl"><div class="water" id="water"></div><div class="shine"></div></div>
+          <div class="rim"></div>
+          <span class="mark" style="top:16px">95%</span><span class="mark" style="bottom:24px">15%</span></div>
         <div><div class="big" id="level">--%</div>
           <div class="liters" id="liters">-- de 5.000 L</div>
           <span class="pill" id="levelPill">nível saudável</span></div>
@@ -180,6 +214,15 @@
 
 <script>
 const $ = id => document.getElementById(id);
+
+const ICONS = {
+  well: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v7" stroke="#7dd3fc" stroke-width="2.2" stroke-linecap="round"/><path d="M6 21c1.6-1.5 3.4-2.2 6-2.2S16.4 19.5 18 21" stroke="#5eead4" stroke-width="2.2" stroke-linecap="round"/><path d="M4 16.5c2.4-1.8 5-2.7 8-2.7s5.6.9 8 2.7" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/><path d="M8.5 7.5 12 11l3.5-3.5" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  irrigation: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 21v-8" stroke="#a16207" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="8.5" r="5.2" fill="rgba(52,211,153,.85)"/><circle cx="8.2" cy="11" r="3.4" fill="rgba(94,234,212,.8)"/><circle cx="15.8" cy="11" r="3.4" fill="rgba(34,197,94,.8)"/><path d="M5 21h14" stroke="#5eead4" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  zoneOn: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5c2.8 3.6 5 6.6 5 9.4a5 5 0 1 1-10 0c0-2.8 2.2-5.8 5-9.4Z" fill="rgba(56,189,248,.9)"/><path d="M9.4 13.6a2.7 2.7 0 0 0 2 3" stroke="#e0f2fe" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  zoneOff: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 21v-8" stroke="#a16207" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="8.5" r="5.2" fill="rgba(148,197,172,.55)"/><circle cx="8.2" cy="11" r="3.4" fill="rgba(148,197,172,.45)"/><circle cx="15.8" cy="11" r="3.4" fill="rgba(120,180,150,.45)"/></svg>',
+  leaf: '<svg viewBox="0 0 24 24" fill="none"><path d="M5 19C5 11 10 5.5 19.5 5c.5 9.5-5 14.5-13 14.5" fill="rgba(52,211,153,.9)"/><path d="M5 19C8 14.5 12 10.5 17 7.5" stroke="#064e3b" stroke-width="1.8" stroke-linecap="round"/></svg>'
+};
+
 async function api(path, opts){ const r = await fetch(path, opts); return r.json().catch(() => ({})); }
 async function togglePump(id, on){
   await api('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
@@ -195,7 +238,7 @@ async function toggleZone(id, on){
 function pumpRow(id, p, emoji){
   const status = p.on ? 'Ligada' + (p.remainingMin ? ' · desliga em ' + p.remainingMin + ' min' : '')
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
-  return `<div class="row ${p.on ? 'on' : ''}"><div class="icon">${emoji}</div>
+  return `<div class="row ${p.on ? 'on' : ''}"><div class="gicon">${emoji}</div>
     <div><b>${p.label}</b><small>${status}</small></div>
     <button class="switch ${p.on ? 'on' : ''}" aria-label="ligar/desligar ${p.label}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
@@ -212,14 +255,14 @@ async function refresh(){
   else if (lvl >= 95){ pill.textContent = 'reservatório cheio'; pill.className = 'pill'; }
   else if (lvl <= 35){ pill.textContent = 'nível baixo — poço vai encher'; pill.className = 'pill warn'; }
   else { pill.textContent = 'nível saudável'; pill.className = 'pill'; }
-  $('pumps').innerHTML = pumpRow('well', s.pumps.well, '🕳️') + pumpRow('irrigation', s.pumps.irrigation, '🌳');
+  $('pumps').innerHTML = pumpRow('well', s.pumps.well, ICONS.well) + pumpRow('irrigation', s.pumps.irrigation, ICONS.irrigation);
   $('soil').textContent = Math.round(s.soil.moisturePercent) + '%';
   $('soilBar').style.width = s.soil.moisturePercent + '%';
   $('flow').textContent = s.flow.litersPerMinute;
   $('today').textContent = s.flow.totalLitersToday.toLocaleString('pt-BR') + ' L';
   $('zonesOn').textContent = s.zones.filter(z => z.valveOn).length;
   $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
-    <div class="icon">${z.valveOn ? '💦' : '🌳'}</div>
+    <div class="gicon">${z.valveOn ? ICONS.zoneOn : ICONS.zoneOff}</div>
     <div><b>${z.label}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}</small></div>
     <button class="switch ${z.valveOn ? 'on' : ''}" aria-label="válvula ${z.label}"
       onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>`).join('');
@@ -270,6 +313,7 @@ async function weather(){
       : `☀️ Sem chuva relevante prevista e evapotranspiração de ${d.et0_fao_evapotranspiration[0].toFixed(1)} mm/dia — rega do pomar segue o programado, de preferência cedo da manhã.`;
   }catch(e){ $('wCond').textContent = 'previsão indisponível agora'; }
 }
+$('logoIcon').innerHTML = ICONS.leaf;
 refresh(); weather();
 setInterval(refresh, 2000); setInterval(weather, 30 * 60 * 1000);
 </script>
