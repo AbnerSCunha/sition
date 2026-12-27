@@ -1,4 +1,5 @@
 import { soilAssessment, energySplit } from '../lib/regras.mjs';
+import { deriveAlerts } from '../lib/alertas.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -143,7 +144,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision() });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
 
   const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);
