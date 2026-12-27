@@ -195,7 +195,7 @@
 
     <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div></section>
 
-    <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div></section>
+    <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px"></div></section>
 
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
@@ -267,6 +267,7 @@ async function refresh(){
     <div><b>${z.label}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}</small></div>
     <button class="switch ${z.valveOn ? 'on' : ''}" aria-label="válvula ${z.label}"
       onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>`).join('');
+  if (s.agenda) $('agendaBox').textContent = s.agenda.wouldIrrigate ? '✅ Agenda inteligente: condições ok para a próxima rega programada.' : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.';
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>

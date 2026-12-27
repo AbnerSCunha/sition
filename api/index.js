@@ -28,6 +28,21 @@ function freshState() {
 }
 if (!state) state = freshState();
 
+
+// Agenda inteligente (rodada 2 do Codex): a central decide se a rega programada acontece.
+function agendaDecision() {
+  const reasons = [];
+  if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
+  if (state.soil.moisturePercent >= 55) reasons.push('solo já úmido (≥55%)');
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const inTariffWindow = mins >= 21 * 60 + 30 || mins < 6 * 60; // provisório, confirmar tarifa
+  if (!inTariffWindow) reasons.push('fora da janela tarifária provisória (21h30–06h)');
+  return { wouldIrrigate: reasons.length === 0, reasons,
+    rules: ['pular com chuva ≥8 mm/24h', 'pular com solo ≥55%', 'bloquear com reservatório ≤15%',
+      'janela tarifária provisória 21h30–06h (confirmar tarifa real)'] };
+}
+
 function logEvent(type, message, source = 'sistema') {
   state.events.unshift({ id: `evt-${Date.now()}`, at: new Date().toISOString(), type, message, source });
   state.events = state.events.slice(0, 100);
@@ -100,7 +115,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json(state);
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision() });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
 
   const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);
