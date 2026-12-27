@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sition — automação inteligente do sítio</title>
+<link rel="icon" href="/logo.webp">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -145,8 +146,8 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="logo gicon" id="logoIcon" style="width:54px;height:54px"></div>
-    <div><h1>Sit<span>ion</span></h1>
+    <img src="/logo.webp" alt="Logo Sition" style="width:56px;height:56px;border-radius:17px;box-shadow:0 10px 28px rgba(0,0,0,.35),0 0 24px rgba(45,212,191,.28)">
+    <div><h1>Siti<span>on</span></h1>
       <div class="sub">Automação inteligente do sítio · poço, reservatório e pomar</div></div>
     <div class="badge"><span class="dot"></span><span id="conn">ESP32 simulado · online</span></div>
   </header>
@@ -313,7 +314,6 @@ async function weather(){
       : `☀️ Sem chuva relevante prevista e evapotranspiração de ${d.et0_fao_evapotranspiration[0].toFixed(1)} mm/dia — rega do pomar segue o programado, de preferência cedo da manhã.`;
   }catch(e){ $('wCond').textContent = 'previsão indisponível agora'; }
 }
-$('logoIcon').innerHTML = ICONS.leaf;
 refresh(); weather();
 setInterval(refresh, 2000); setInterval(weather, 30 * 60 * 1000);
 </script>
