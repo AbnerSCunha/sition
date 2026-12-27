@@ -45,6 +45,13 @@ try {
   await post('/api/pumps/well', { on: false, source: 'teste' });
   assert.equal((await status()).pumps.well.manualHold, true, 'manualHold deveria travar o automático');
 
+  // 6. Fusão rodada 4: veto de solo em 2 profundidades + tarifa em blocos
+  const ag = (await status()).agenda;
+  assert.equal(ag.soil.layers.length, 2, 'duas profundidades de solo');
+  assert.equal(ag.soil.veto, false, 'solo seco não veta');
+  assert.equal(typeof ag.tariff.inside, 'boolean', 'tarifa em blocos avaliada');
+  assert.ok(Array.isArray(ag.alerts), 'alertas de solo expostos');
+
   console.log('✅ Todos os testes passaram');
 } finally {
   server.kill();

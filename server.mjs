@@ -3,6 +3,7 @@
 // Na versão real, o estado abaixo vem do ESP32 via MQTT e os comandos
 // são publicados no tópico do dispositivo, em vez de alterar o objeto local.
 import http from 'node:http';
+import { soilAssessment, energySplit } from './lib/regras.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const freshState = () => ({
   device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58, uptimeSec: 0 },
   tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
-  soil: { moisturePercent: 38 },
+  soil: { moisturePercent: 38, limitPercent: 55, layers: [{ depthCm: 15, percent: 38 }, { depthCm: 40, percent: 44 }] },
   flow: { litersPerMinute: 0, totalLitersToday: 0 },
   pumps: {
     well:       { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, autoStartBelowPercent: 35, autoStopAtPercent: 95, remainingMin: null, manualHold: false, lockout: false },
@@ -55,15 +56,25 @@ function nextEvaluation(now) {
 function agendaDecision() {
   const reasons = [];
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
-  if (state.soil.moisturePercent >= 55) reasons.push('solo já úmido (≥55%)');
+  // Fusão rodada 4 (regras.mjs validado 28/28): veto de solo só com as
+  // duas profundidades (15/40 cm) úmidas e leitura fresca; leitura
+  // ausente/vencida gera alerta e a agenda segue (pesquisa 06).
+  const at = Date.now();
+  const calibration = state.soil.layers.map(l => ({ depthCm: l.depthCm, dry: 0, field: 100, min: 0, max: 100 }));
+  const readings = state.soil.layers.map(l => ({ at, raw: l.percent, valid: true }));
+  const soil = soilAssessment(readings, calibration, state.soil.limitPercent, at);
+  if (soil.veto) reasons.push('solo úmido nas duas profundidades (≥' + state.soil.limitPercent + '%)');
+  // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
+  const tariffRules = { blocks: [{ start: '21:30', end: '06:00' }] };
+  const insideTariff = energySplit(tariffRules, at, at + 1).insideMs === 1;
+  if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const inTariffWindow = mins >= 21 * 60 + 30 || mins < 6 * 60; // provisório, confirmar tarifa
-  if (!inTariffWindow) reasons.push('fora da janela tarifária provisória (21h30–06h)');
-  return { wouldIrrigate: reasons.length === 0, reasons,
+  return { wouldIrrigate: reasons.length === 0, reasons, alerts: soil.alerts,
+    soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
+    tariff: { inside: insideTariff, blocks: tariffRules.blocks, provisional: true },
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
-    rules: ['pular com chuva ≥8 mm/24h', 'pular com solo ≥55%', 'bloquear com reservatório ≤15%',
-      'janela tarifária provisória 21h30–06h (confirmar tarifa real)'] };
+    rules: ['pular com chuva ≥8 mm/24h', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
+      'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)'] };
 }
 
 function logEvent(type, message, source = 'sistema') {
@@ -105,12 +116,12 @@ setInterval(() => {
   if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
   if (pumps.irrigation.on) {
     tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
-    state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15);
+    state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15); state.soil.layers.forEach((l,i)=>l.percent=Math.min(85,l.percent+(i?0.08:0.15)));
     state.flow.litersPerMinute = 18;
     state.flow.totalLitersToday += 18;
   } else {
     state.flow.litersPerMinute = 0;
-    state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01);
+    state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01)));
   }
   tank.highFloat = tank.levelPercent >= 95;
   tank.lowFloat = tank.levelPercent <= 15;

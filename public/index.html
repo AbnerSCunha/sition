@@ -297,7 +297,8 @@ async function refresh(){
       {weekday:'short', hour:'2-digit', minute:'2-digit'}) + ' (' + ((s.zones.find(z=>z.id===nx.zoneId)||{}).label || nx.zoneId) + ', ' + nx.durationMin + ' min).' : '';
     $('agendaBox').textContent = (s.agenda.wouldIrrigate
       ? '✅ Agenda inteligente: condições ok para a próxima rega programada.'
-      : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt;
+      : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt
+      + (s.agenda.alerts && s.agenda.alerts.length ? ' ⚠️ ' + s.agenda.alerts.join(' ') : '');
   }
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
