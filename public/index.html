@@ -4,78 +4,110 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sition — automação inteligente do sítio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-  :root{--bg:#0d1512;--card:#16211b;--card2:#1b2a21;--line:#26382d;--text:#eef5ef;--muted:#9db4a5;
-    --green:#4ade80;--green2:#22c55e;--water:#38bdf8;--water2:#0284c7;--amber:#fbbf24;--radius:20px}
   *{box-sizing:border-box;margin:0}
-  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;
-    padding:20px 16px 48px;background:radial-gradient(900px 500px at 85% -10%,#1d3a28 0,transparent 60%),
-    radial-gradient(700px 420px at -10% 0,#12303d 0,transparent 55%),var(--bg)}
-  .wrap{max-width:1060px;margin:0 auto}
-  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}
-  .logo{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:28px;
-    background:linear-gradient(145deg,#14532d,#166534);box-shadow:0 8px 24px rgba(34,197,94,.25)}
-  h1{font-size:30px;letter-spacing:-.5px} h1 span{color:var(--green)}
-  .sub{color:var(--muted);font-size:14px;margin-top:2px}
-  .badge{margin-left:auto;display:flex;align-items:center;gap:8px;background:var(--card);
-    border:1px solid var(--line);padding:8px 14px;border-radius:999px;font-size:13px;color:var(--muted)}
-  .dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
-  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);
-    border-radius:var(--radius);padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
-  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:14px}
-  .tank-row{display:flex;gap:18px;align-items:center}
-  .tank{position:relative;width:104px;height:150px;border:3px solid #33503f;border-radius:14px 14px 18px 18px;
-    overflow:hidden;background:#0a120e;flex:none}
-  .water{position:absolute;left:0;right:0;bottom:0;height:62%;
-    background:linear-gradient(180deg,var(--water),var(--water2));transition:height 1.2s ease}
+  :root{--text:#f4f8f5;--muted:rgba(235,245,238,.62);--green:#5eead4;--green2:#34d399;
+    --water:#7dd3fc;--amber:#fcd34d;--glass:rgba(255,255,255,.08);--glass2:rgba(255,255,255,.13);
+    --stroke:rgba(255,255,255,.16)}
+  body{font-family:Inter,system-ui,sans-serif;color:var(--text);min-height:100vh;padding:22px 16px 48px;
+    background:
+      radial-gradient(1000px 620px at 88% -12%,rgba(45,212,191,.38),transparent 60%),
+      radial-gradient(820px 560px at -12% 8%,rgba(56,189,248,.34),transparent 58%),
+      radial-gradient(760px 620px at 55% 115%,rgba(34,197,94,.30),transparent 60%),
+      linear-gradient(160deg,#0b1f22,#0d2b26 48%,#10261c)}
+  .wrap{max-width:1120px;margin:0 auto}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+  .logo{width:52px;height:52px;border-radius:17px;display:grid;place-items:center;font-size:27px;
+    background:var(--glass2);border:1px solid var(--stroke);backdrop-filter:blur(14px);
+    box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.22)}
+  h1{font-size:30px;font-weight:800;letter-spacing:-.8px}
+  h1 span{color:var(--green)}
+  .sub{color:var(--muted);font-size:14px;margin-top:2px;font-weight:500}
+  .badge{margin-left:auto;display:flex;align-items:center;gap:8px;padding:9px 15px;border-radius:999px;
+    background:var(--glass);border:1px solid var(--stroke);backdrop-filter:blur(14px);
+    font-size:13px;color:var(--muted);font-weight:600}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--green2);box-shadow:0 0 12px var(--green2)}
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+  .card{grid-column:span 4;background:var(--glass);border:1px solid var(--stroke);border-radius:26px;
+    padding:22px;backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);
+    box-shadow:0 18px 44px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.16)}
+  .card.wide{grid-column:span 8}.card.full{grid-column:1/-1}
+  @media(max-width:900px){.card,.card.wide{grid-column:span 6}}
+  @media(max-width:600px){.card,.card.wide{grid-column:1/-1}.badge{margin-left:0}}
+  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.16em;color:var(--muted);
+    font-weight:700;margin-bottom:16px}
+  /* clima */
+  .temp{font-size:64px;font-weight:800;letter-spacing:-2.5px;line-height:1}
+  .cond{color:var(--muted);font-weight:600;margin-top:6px}
+  .wstats{display:flex;gap:18px;margin-top:16px;flex-wrap:wrap}
+  .wstats div b{display:block;font-size:17px}
+  .wstats div small{color:var(--muted);font-size:12px;font-weight:600}
+  .days{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
+  .day{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);border-radius:18px;
+    padding:13px 10px;text-align:center}
+  .day small{color:var(--muted);font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.08em}
+  .day .ico{font-size:24px;margin:7px 0 4px}
+  .day b{font-size:15px}.day .rain{color:var(--water);font-size:12.5px;font-weight:700;margin-top:3px}
+  .advice{margin-top:16px;padding:13px 15px;border-radius:16px;font-size:14px;font-weight:600;line-height:1.45;
+    background:rgba(52,211,153,.14);border:1px solid rgba(52,211,153,.32)}
+  /* tanque */
+  .tank-row{display:flex;gap:20px;align-items:center}
+  .tank{position:relative;width:108px;height:154px;border:2px solid rgba(255,255,255,.30);
+    border-radius:16px 16px 20px 20px;overflow:hidden;background:rgba(255,255,255,.05);flex:none;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+  .water{position:absolute;left:0;right:0;bottom:0;height:62%;transition:height 1.2s ease;
+    background:linear-gradient(180deg,rgba(125,211,252,.92),rgba(2,132,199,.92))}
   .water::before{content:"";position:absolute;top:-7px;left:0;right:0;height:14px;border-radius:50%;
-    background:rgba(125,211,252,.55)}
-  .tank .mark{position:absolute;right:5px;font-size:9px;color:rgba(255,255,255,.65)}
-  .big{font-size:46px;font-weight:800;letter-spacing:-1px}
-  .liters{color:var(--muted);margin-top:2px}
-  .pill{display:inline-block;margin-top:10px;padding:4px 10px;border-radius:999px;font-size:12px;
-    background:#123524;color:var(--green);border:1px solid #1e4d33}
-  .pill.warn{background:#3a2c10;color:var(--amber);border-color:#5c4718}
-  .pump{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
-  .pump:last-child{border-bottom:0;padding-bottom:2px}
-  .icon{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:22px;
-    background:#0f1d15;border:1px solid var(--line);flex:none}
-  .pump.on .icon{background:#14532d;box-shadow:0 0 18px rgba(34,197,94,.35)}
-  .pump b{display:block;font-size:16px} .pump small{color:var(--muted)}
-  .switch{margin-left:auto;width:58px;height:32px;border-radius:999px;border:1px solid var(--line);
-    background:#0a120e;position:relative;cursor:pointer;flex:none;transition:.25s}
+    background:rgba(186,230,253,.65)}
+  .tank .mark{position:absolute;right:6px;font-size:9px;font-weight:700;color:rgba(255,255,255,.75)}
+  .big{font-size:52px;font-weight:800;letter-spacing:-2px;line-height:1}
+  .liters{color:var(--muted);margin-top:5px;font-weight:600}
+  .pill{display:inline-block;margin-top:12px;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:700;
+    background:rgba(52,211,153,.16);color:#6ee7b7;border:1px solid rgba(52,211,153,.35)}
+  .pill.warn{background:rgba(252,211,77,.15);color:var(--amber);border-color:rgba(252,211,77,.4)}
+  /* bombas e zonas */
+  .row{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid rgba(255,255,255,.09)}
+  .row:last-child{border-bottom:0;padding-bottom:2px}
+  .icon{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;font-size:22px;flex:none;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.13)}
+  .row.on .icon{background:rgba(52,211,153,.22);border-color:rgba(52,211,153,.45);
+    box-shadow:0 0 22px rgba(52,211,153,.35)}
+  .row b{display:block;font-size:16px;font-weight:700}
+  .row small{color:var(--muted);font-weight:500}
+  .switch{margin-left:auto;width:58px;height:32px;border-radius:999px;cursor:pointer;flex:none;transition:.25s;
+    border:1px solid rgba(255,255,255,.20);background:rgba(255,255,255,.10);position:relative}
   .switch::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;
-    background:#5b7263;transition:.25s}
-  .switch.on{background:var(--green2);border-color:var(--green2)}
+    background:rgba(255,255,255,.55);transition:.25s}
+  .switch.on{background:linear-gradient(135deg,#34d399,#14b8a6);border-color:transparent;
+    box-shadow:0 6px 18px rgba(20,184,166,.45)}
   .switch.on::after{left:29px;background:#fff}
-  .chips{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-  .chip{border:1px solid var(--line);background:#0f1d15;color:var(--muted);padding:6px 12px;
-    border-radius:999px;font-size:13px;cursor:pointer}
-  .chip:hover{color:var(--text);border-color:var(--green2)}
+  .chips{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .chip{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:var(--muted);
+    padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;transition:.2s}
+  .chip:hover{color:#fff;background:rgba(255,255,255,.14)}
   .stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .stat{background:#0f1d15;border:1px solid var(--line);border-radius:16px;padding:14px}
-  .stat b{font-size:24px;display:block} .stat small{color:var(--muted)}
-  .bar{height:8px;border-radius:99px;background:#0a120e;margin-top:10px;overflow:hidden}
-  .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#a16207,var(--amber));transition:width 1s}
-  .zone{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
-  .zone:last-child{border-bottom:0}
-  .zone .state{margin-left:auto;font-size:13px;color:var(--muted)}
-  .zone.open .state{color:var(--green)}
-  .sched{display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line)}
+  .stat{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);border-radius:18px;padding:15px}
+  .stat b{font-size:26px;font-weight:800;display:block;letter-spacing:-.6px}
+  .stat small{color:var(--muted);font-weight:600}
+  .bar{height:8px;border-radius:99px;background:rgba(255,255,255,.10);margin-top:11px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:99px;transition:width 1s;
+    background:linear-gradient(90deg,#f59e0b,var(--amber))}
+  .sched{display:flex;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.09)}
   .sched:last-child{border-bottom:0}
-  .time{font-weight:800;font-size:18px;color:var(--water)}
-  .sched small{color:var(--muted);display:block}
-  .event{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px;align-items:center}
+  .time{font-weight:800;font-size:20px;color:var(--water);letter-spacing:-.5px}
+  .sched small{color:var(--muted);display:block;font-weight:500}
+  .event{display:flex;gap:11px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.09);
+    font-size:14px;align-items:center;font-weight:500}
   .event:last-child{border-bottom:0}
-  .event time{color:var(--muted);font-size:12px;white-space:nowrap}
-  .src{margin-left:auto;font-size:11px;color:var(--muted);border:1px solid var(--line);
-    padding:2px 8px;border-radius:999px;white-space:nowrap}
+  .event time{color:var(--muted);font-size:12.5px;white-space:nowrap;font-weight:700}
+  .src{margin-left:auto;font-size:11px;color:var(--muted);font-weight:700;
+    border:1px solid rgba(255,255,255,.16);padding:3px 9px;border-radius:999px;white-space:nowrap}
   .safety{display:flex;flex-wrap:wrap;gap:8px}
-  .safety span{font-size:12.5px;background:#0f1d15;border:1px solid var(--line);
-    padding:6px 11px;border-radius:999px;color:var(--muted)}
-  footer{color:var(--muted);font-size:13px;text-align:center;margin-top:26px}
-  @media(max-width:560px){.big{font-size:38px}h1{font-size:25px}.badge{margin-left:0}}
+  .safety span{font-size:12.5px;font-weight:600;background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.12);padding:7px 12px;border-radius:999px;color:var(--muted)}
+  footer{color:var(--muted);font-size:13px;text-align:center;margin-top:28px;font-weight:500}
 </style>
 </head>
 <body>
@@ -83,10 +115,24 @@
   <header>
     <div class="logo">🌱</div>
     <div><h1>Sit<span>ion</span></h1>
-      <div class="sub">Automação inteligente do sítio · poço, reservatório e irrigação</div></div>
+      <div class="sub">Automação inteligente do sítio · poço, reservatório e pomar</div></div>
     <div class="badge"><span class="dot"></span><span id="conn">ESP32 simulado · online</span></div>
   </header>
+
   <div class="grid">
+    <section class="card wide"><h2>🌦️ Clima no sítio</h2>
+      <div style="display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap">
+        <div><div class="temp" id="wTemp">--°</div><div class="cond" id="wCond">buscando previsão…</div></div>
+        <div class="wstats">
+          <div><b id="wHum">--%</b><small>umidade do ar</small></div>
+          <div><b id="wWind">--</b><small>vento km/h</small></div>
+          <div><b id="wEt0">--</b><small>evapotranspiração mm/dia</small></div>
+        </div>
+      </div>
+      <div class="days" id="wDays"></div>
+      <div class="advice" id="wAdvice">Analisando a previsão para a próxima rega…</div>
+    </section>
+
     <section class="card"><h2>💧 Reservatório</h2>
       <div class="tank-row">
         <div class="tank"><div class="water" id="water"></div>
@@ -95,36 +141,43 @@
           <div class="liters" id="liters">-- de 5.000 L</div>
           <span class="pill" id="levelPill">nível saudável</span></div>
       </div></section>
+
     <section class="card"><h2>⚙️ Bombas</h2>
       <div id="pumps"></div>
       <div class="chips">
-        <button class="chip" onclick="timed('irrigation',20)">💦 Irrigar 20 min</button>
-        <button class="chip" onclick="timed('irrigation',40)">💦 Irrigar 40 min</button>
+        <button class="chip" onclick="timed('irrigation',40)">🌳 Encharcar bacias · 40 min</button>
         <button class="chip" onclick="timed('well',60)">🕳️ Encher reservatório</button>
       </div></section>
+
     <section class="card"><h2>🌿 Solo e vazão</h2>
       <div class="stats">
         <div class="stat"><b id="soil">--%</b><small>umidade do solo</small>
           <div class="bar"><i id="soilBar" style="width:0%"></i></div></div>
         <div class="stat"><b id="flow">0</b><small>litros/min agora</small></div>
         <div class="stat"><b id="today">0 L</b><small>irrigado hoje</small></div>
-        <div class="stat"><b id="zonesOn">0</b><small>zonas abertas</small></div>
+        <div class="stat"><b id="zonesOn">0</b><small>setores abertos</small></div>
       </div></section>
-    <section class="card"><h2>🚿 Zonas de irrigação</h2><div id="zones"></div></section>
+
+    <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div></section>
+
     <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div></section>
+
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
         <span>Boia de nível alto corta o poço</span>
         <span>Boia de nível baixo impede bomba seca</span>
         <span>Poço automático: liga &lt;35%, desliga aos 95%</span>
+        <span>Irrigação só com válvula aberta</span>
+        <span>Desligamento manual trava o automático</span>
         <span>Tempo máximo por acionamento</span>
-        <span>Histórico de todo comando</span>
       </div></section>
-    <section class="card" style="grid-column:1/-1"><h2>📜 Últimos acontecimentos</h2>
+
+    <section class="card full"><h2>📜 Últimos acontecimentos</h2>
       <div id="events"><div class="event">Nenhum acionamento ainda nesta sessão.</div></div></section>
   </div>
-  <footer>Sition · protótipo com ESP32 simulado — nenhum equipamento real conectado ainda</footer>
+  <footer>Sition · protótipo com ESP32 simulado — nenhum equipamento real conectado ainda · clima: Open-Meteo</footer>
 </div>
+
 <script>
 const $ = id => document.getElementById(id);
 async function api(path, opts){ const r = await fetch(path, opts); return r.json().catch(() => ({})); }
@@ -142,7 +195,7 @@ async function toggleZone(id, on){
 function pumpRow(id, p, emoji){
   const status = p.on ? 'Ligada' + (p.remainingMin ? ' · desliga em ' + p.remainingMin + ' min' : '')
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
-  return `<div class="pump ${p.on ? 'on' : ''}"><div class="icon">${emoji}</div>
+  return `<div class="row ${p.on ? 'on' : ''}"><div class="icon">${emoji}</div>
     <div><b>${p.label}</b><small>${status}</small></div>
     <button class="switch ${p.on ? 'on' : ''}" aria-label="ligar/desligar ${p.label}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
@@ -159,15 +212,15 @@ async function refresh(){
   else if (lvl >= 95){ pill.textContent = 'reservatório cheio'; pill.className = 'pill'; }
   else if (lvl <= 35){ pill.textContent = 'nível baixo — poço vai encher'; pill.className = 'pill warn'; }
   else { pill.textContent = 'nível saudável'; pill.className = 'pill'; }
-  $('pumps').innerHTML = pumpRow('well', s.pumps.well, '🕳️') + pumpRow('irrigation', s.pumps.irrigation, '💦');
+  $('pumps').innerHTML = pumpRow('well', s.pumps.well, '🕳️') + pumpRow('irrigation', s.pumps.irrigation, '🌳');
   $('soil').textContent = Math.round(s.soil.moisturePercent) + '%';
   $('soilBar').style.width = s.soil.moisturePercent + '%';
   $('flow').textContent = s.flow.litersPerMinute;
   $('today').textContent = s.flow.totalLitersToday.toLocaleString('pt-BR') + ' L';
   $('zonesOn').textContent = s.zones.filter(z => z.valveOn).length;
-  $('zones').innerHTML = s.zones.map(z => `<div class="zone ${z.valveOn ? 'open' : ''}">
-    <span>${z.valveOn ? '🟢' : '⚪'}</span><span>${z.label}</span>
-    <span class="state">${z.valveOn ? 'válvula aberta' : 'fechada'}</span>
+  $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
+    <div class="icon">${z.valveOn ? '💦' : '🌳'}</div>
+    <div><b>${z.label}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}</small></div>
     <button class="switch ${z.valveOn ? 'on' : ''}" aria-label="válvula ${z.label}"
       onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>`).join('');
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
@@ -180,7 +233,45 @@ async function refresh(){
       <time>${new Date(e.at).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})}</time>
       <span>${e.message}</span><span class="src">${e.source}</span></div>`).join(''); }
 }
-refresh(); setInterval(refresh, 2000);
+// Clima (Open-Meteo, gratuito) — coordenadas provisórias da região de Brumado/BA;
+// ajustar para o ponto exato do sítio.
+const LAT = -14.20, LON = -41.66;
+const WMO = {0:['☀️','Céu limpo'],1:['🌤️','Predominantemente limpo'],2:['⛅','Parcialmente nublado'],
+  3:['☁️','Nublado'],45:['🌫️','Neblina'],48:['🌫️','Neblina'],51:['🌦️','Garoa leve'],
+  53:['🌦️','Garoa'],55:['🌦️','Garoa forte'],61:['🌧️','Chuva leve'],63:['🌧️','Chuva'],
+  65:['🌧️','Chuva forte'],80:['🌦️','Pancadas leves'],81:['🌧️','Pancadas de chuva'],
+  82:['⛈️','Pancadas fortes'],95:['⛈️','Tempestade'],96:['⛈️','Tempestade com granizo'],
+  99:['⛈️','Tempestade com granizo']};
+async function weather(){
+  try{
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}`
+      + '&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m'
+      + '&daily=weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,'
+      + 'temperature_2m_min,et0_fao_evapotranspiration&timezone=America%2FBahia&forecast_days=3';
+    const w = await (await fetch(url)).json();
+    const c = w.current, d = w.daily;
+    $('wTemp').textContent = Math.round(c.temperature_2m) + '°';
+    $('wCond').textContent = (WMO[c.weather_code] || ['🌡️','—'])[1] + ' · região do sítio';
+    $('wHum').textContent = c.relative_humidity_2m + '%';
+    $('wWind').textContent = Math.round(c.wind_speed_10m);
+    $('wEt0').textContent = d.et0_fao_evapotranspiration[0].toFixed(1);
+    const names = ['Hoje','Amanhã','Depois'];
+    $('wDays').innerHTML = d.time.map((t,i) => `<div class="day"><small>${names[i]}</small>
+      <div class="ico">${(WMO[d.weather_code[i]] || ['🌡️'])[0]}</div>
+      <b>${Math.round(d.temperature_2m_min[i])}° – ${Math.round(d.temperature_2m_max[i])}°</b>
+      <div class="rain">💧 ${d.precipitation_sum[i].toFixed(1)} mm · ${d.precipitation_probability_max[i] ?? 0}%</div>
+      </div>`).join('');
+    const rain = d.precipitation_sum[0] + d.precipitation_sum[1];
+    const prob = Math.max(d.precipitation_probability_max[0] || 0, d.precipitation_probability_max[1] || 0);
+    $('wAdvice').textContent = rain >= 8
+      ? `🌧️ Chuva prevista de ${rain.toFixed(1)} mm entre hoje e amanhã — recomendação: pular ou encurtar a próxima rega do pomar.`
+      : prob >= 60
+      ? `🌦️ ${prob}% de chance de chuva — vale esperar a confirmação antes de encharcar as bacias.`
+      : `☀️ Sem chuva relevante prevista e evapotranspiração de ${d.et0_fao_evapotranspiration[0].toFixed(1)} mm/dia — rega do pomar segue o programado, de preferência cedo da manhã.`;
+  }catch(e){ $('wCond').textContent = 'previsão indisponível agora'; }
+}
+refresh(); weather();
+setInterval(refresh, 2000); setInterval(weather, 30 * 60 * 1000);
 </script>
 </body>
 </html>
