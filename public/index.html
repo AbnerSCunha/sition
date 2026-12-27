@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sition — automação inteligente do sítio</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0f1a12;color:#e8f2e8;margin:0;padding:20px}
+  h1{font-size:22px} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:#18301e;border:1px solid #2c5233;border-radius:14px;padding:16px}
+  .tank{height:150px;border:2px solid #4a7a52;border-radius:10px;position:relative;overflow:hidden;background:#0b140d}
+  .water{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(#3fa7d6,#1d6f9f);transition:height 1s}
+  .pct{position:absolute;inset:0;display:grid;place-items:center;font-size:30px;font-weight:700;text-shadow:0 1px 4px #000}
+  button{background:#2e7d32;color:#fff;border:0;border-radius:9px;padding:10px 16px;font-size:15px;cursor:pointer}
+  button.off{background:#8e2f2f} .on{color:#7be495;font-weight:700} .off-t{color:#b9c9b9}
+  li{margin:4px 0;font-size:14px} small{color:#a9bfa9}
+</style>
+</head>
+<body>
+<h1>🌱 Sition <small>protótipo · ESP32 simulado</small></h1>
+<div class="grid">
+  <div class="card"><h3>Reservatório</h3><div class="tank"><div class="water" id="water"></div><div class="pct" id="pct">–</div></div>
+    <p><small id="tankInfo"></small></p></div>
+  <div class="card"><h3>Bomba do poço artesiano</h3><p id="wellState"></p>
+    <button id="wellBtn" onclick="togglePump('well')"></button>
+    <p><small>Automático: liga abaixo de 35%, desliga aos 95% (boia).</small></p></div>
+  <div class="card"><h3>Bomba de irrigação</h3><p id="irrState"></p>
+    <button id="irrBtn" onclick="togglePump('irrigation')"></button>
+    <p><small>Bloqueia com reservatório abaixo de 15%.</small></p>
+    <p id="soil"></p></div>
+  <div class="card"><h3>Programações</h3><ul id="schedules"></ul></div>
+  <div class="card"><h3>Eventos</h3><ul id="events"></ul></div>
+</div>
+<script>
+let state;
+async function refresh(){
+  state = await (await fetch('/api/status')).json();
+  const lvl = state.tank.levelPercent;
+  document.getElementById('water').style.height = lvl + '%';
+  document.getElementById('pct').textContent = lvl.toFixed(0) + '%';
+  document.getElementById('tankInfo').textContent =
+    Math.round(state.tank.capacityLiters * lvl / 100) + ' L de ' + state.tank.capacityLiters + ' L · ESP32 ' +
+    (state.device.online ? 'online' : 'offline') + ' · sinal ' + state.device.rssiDbm + ' dBm';
+  for (const [id, el, btn] of [['well','wellState','wellBtn'],['irrigation','irrState','irrBtn']]) {
+    const p = state.pumps[id];
+    document.getElementById(el).innerHTML = p.on ? '<span class="on">● Ligada</span>' : '<span class="off-t">○ Desligada</span>';
+    const b = document.getElementById(btn);
+    b.textContent = p.on ? 'Desligar' : 'Ligar';
+    b.className = p.on ? 'off' : '';
+  }
+  document.getElementById('soil').innerHTML = '<small>Umidade do solo: ' + state.soil.moisturePercent.toFixed(0) +
+    '% · Vazão: ' + state.flow.litersPerMinute + ' L/min · Hoje: ' + state.flow.totalLitersToday + ' L</small>';
+  document.getElementById('schedules').innerHTML = state.schedules.map(s =>
+    '<li>' + (s.enabled ? '✅' : '⏸️') + ' ' + s.time + ' · ' + s.zoneId + ' · ' + s.durationMin + ' min · ' + s.days.join(', ') + '</li>').join('');
+  document.getElementById('events').innerHTML = state.events.slice(0,8).map(e =>
+    '<li>' + new Date(e.at).toLocaleTimeString('pt-BR') + ' — ' + e.message + ' <small>(' + e.source + ')</small></li>').join('') || '<li><small>Sem eventos ainda. Ligue uma bomba!</small></li>';
+}
+async function togglePump(id){
+  const on = !state.pumps[id].on;
+  const r = await fetch('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({on, source:'site'})});
+  if (!r.ok) alert((await r.json()).error);
+  refresh();
+}
+refresh(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>

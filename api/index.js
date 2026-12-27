@@ -1,0 +1,140 @@
+// API serverless (Vercel) — ESP32 simulado.
+// Estado em memória da instância: suficiente para o protótipo público.
+// Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
+let state = null;
+let lastTick = Date.now();
+let scheduleSeq = 3;
+
+function freshState() {
+  return {
+    device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58 },
+    tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
+    soil: { moisturePercent: 38 },
+    flow: { litersPerMinute: 0, totalLitersToday: 0 },
+    pumps: {
+      well: { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, remainingMin: null },
+      irrigation: { label: 'Bomba de irrigação', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60, remainingMin: null },
+    },
+    zones: [
+      { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
+      { id: 'zona-2', label: 'Zona 2 — Frutíferas', valveOn: false },
+    ],
+    schedules: [
+      { id: 'sch-1', target: 'irrigation', zoneId: 'zona-1', time: '06:00', durationMin: 20, days: ['seg', 'qua', 'sex'], enabled: true },
+      { id: 'sch-2', target: 'irrigation', zoneId: 'zona-2', time: '17:30', durationMin: 30, days: ['ter', 'qui', 'sab'], enabled: true },
+    ],
+    events: [],
+  };
+}
+if (!state) state = freshState();
+
+function logEvent(type, message, source = 'sistema') {
+  state.events.unshift({ id: `evt-${Date.now()}`, at: new Date().toISOString(), type, message, source });
+  state.events = state.events.slice(0, 100);
+}
+
+function setPump(id, on, source = 'api', durationMin = null) {
+  const pump = state.pumps[id];
+  if (!pump) return { error: 'bomba não encontrada', status: 404 };
+  if (on && id === 'irrigation' && state.tank.levelPercent <= 15) {
+    logEvent('bloqueio', 'Irrigação bloqueada: nível do reservatório abaixo de 15%', source);
+    return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
+  }
+  if (on && id === 'well' && state.tank.levelPercent >= 95) {
+    return { error: 'reservatório cheio: boia de nível alto acionada', status: 409 };
+  }
+  if (pump.on !== on) {
+    pump.on = on;
+    pump.runtimeSec = 0;
+    logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
+  }
+  pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
+  return { ok: true };
+}
+
+// Simulação acelerada: 1s real ≈ 1min de operação.
+function advance() {
+  const now = Date.now();
+  const steps = Math.min(3600, Math.floor((now - lastTick) / 1000));
+  if (steps <= 0) return;
+  lastTick = now;
+  for (let i = 0; i < steps; i++) {
+    const { tank, pumps } = state;
+    if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
+    if (pumps.irrigation.on) {
+      tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
+      state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15);
+      state.flow.litersPerMinute = 18;
+      state.flow.totalLitersToday += 18;
+    } else {
+      state.flow.litersPerMinute = 0;
+      state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01);
+    }
+    tank.highFloat = tank.levelPercent >= 95;
+    tank.lowFloat = tank.levelPercent <= 15;
+    for (const [id, pump] of Object.entries(pumps)) {
+      if (!pump.on) continue;
+      pump.runtimeSec += 60;
+      if (pump.remainingMin != null && --pump.remainingMin <= 0) { setPump(id, false, 'temporizador'); continue; }
+      if (pump.runtimeSec >= pump.maxRuntimeMin * 60) setPump(id, false, 'segurança');
+    }
+    if (pumps.well.on && tank.levelPercent >= 95) setPump('well', false, 'boia');
+    if (pumps.irrigation.on && tank.levelPercent <= 15) setPump('irrigation', false, 'boia');
+    if (!pumps.well.on && pumps.well.mode === 'auto' && tank.levelPercent <= 35) setPump('well', true, 'automático');
+  }
+}
+
+export default function handler(req, res) {
+  advance();
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.searchParams.get('path') || url.pathname.replace(/^\/api\/?/, '');
+  const isWrite = ['POST', 'PATCH', 'DELETE'].includes(req.method);
+  if (isWrite && process.env.API_TOKEN && req.headers.authorization !== `Bearer ${process.env.API_TOKEN}`) {
+    return res.status(401).json({ error: 'token inválido ou ausente' });
+  }
+  if (path === 'health') return res.json({ ok: true, deviceOnline: true });
+  if (path === 'status' && req.method === 'GET') return res.json(state);
+  if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
+
+  const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);
+  if (pumpMatch && req.method === 'POST') {
+    const { on, durationMin, source, mode } = req.body || {};
+    if (typeof on !== 'boolean') return res.status(400).json({ error: 'envie { "on": true } ou { "on": false }' });
+    if (mode) state.pumps[pumpMatch[1]].mode = mode;
+    const result = setPump(pumpMatch[1], on, source || 'api', durationMin || null);
+    return result.error ? res.status(result.status).json(result) : res.json({ ok: true, pump: state.pumps[pumpMatch[1]] });
+  }
+  const zoneMatch = path.match(/^zones\/([\w-]+)$/);
+  if (zoneMatch && req.method === 'POST') {
+    const zone = state.zones.find((z) => z.id === zoneMatch[1]);
+    if (!zone) return res.status(404).json({ error: 'zona não encontrada' });
+    zone.valveOn = Boolean(req.body?.on);
+    logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, req.body?.source || 'api');
+    return res.json({ ok: true, zone });
+  }
+  if (path === 'schedules' && req.method === 'GET') return res.json({ schedules: state.schedules });
+  if (path === 'schedules' && req.method === 'POST') {
+    const b = req.body || {};
+    const schedule = { id: `sch-${scheduleSeq++}`, target: 'irrigation', zoneId: b.zoneId || 'zona-1', time: b.time || '06:00', durationMin: b.durationMin || 20, days: b.days || ['seg', 'qua', 'sex'], enabled: true };
+    state.schedules.push(schedule);
+    logEvent('agenda', `Programação criada: ${schedule.zoneId} às ${schedule.time} por ${schedule.durationMin} min`);
+    return res.status(201).json({ ok: true, schedule });
+  }
+  const scheduleMatch = path.match(/^schedules\/([\w-]+)$/);
+  if (scheduleMatch && req.method === 'PATCH') {
+    const schedule = state.schedules.find((s) => s.id === scheduleMatch[1]);
+    if (!schedule) return res.status(404).json({ error: 'programação não encontrada' });
+    Object.assign(schedule, req.body || {});
+    return res.json({ ok: true, schedule });
+  }
+  if (scheduleMatch && req.method === 'DELETE') {
+    state.schedules = state.schedules.filter((s) => s.id !== scheduleMatch[1]);
+    return res.json({ ok: true });
+  }
+  if (path === 'simulator/reset' && req.method === 'POST') {
+    state = freshState();
+    lastTick = Date.now();
+    return res.json({ ok: true });
+  }
+  return res.status(404).json({ error: 'rota não encontrada' });
+}

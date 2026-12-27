@@ -1,0 +1,178 @@
+// Sition — API protótipo com ESP32 simulado
+// Sem dependências: rode com `node server.mjs` (Node 18+)
+// Na versão real, o estado abaixo vem do ESP32 via MQTT e os comandos
+// são publicados no tópico do dispositivo, em vez de alterar o objeto local.
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const PORT = process.env.PORT || 3333;
+const API_TOKEN = process.env.API_TOKEN || ''; // defina em produção
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// ---------- Estado simulado do ESP32 ----------
+const freshState = () => ({
+  device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58, uptimeSec: 0 },
+  tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
+  soil: { moisturePercent: 38 },
+  flow: { litersPerMinute: 0, totalLitersToday: 0 },
+  pumps: {
+    well:       { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, autoStartBelowPercent: 35, autoStopAtPercent: 95 },
+    irrigation: { label: 'Bomba de irrigação',      on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60,  blockBelowPercent: 15 },
+  },
+  zones: [
+    { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
+    { id: 'zona-2', label: 'Zona 2 — Frutíferas', valveOn: false },
+  ],
+  schedules: [
+    { id: 'sch-1', target: 'irrigation', zoneId: 'zona-1', time: '06:00', durationMin: 20, days: ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: 55 },
+    { id: 'sch-2', target: 'irrigation', zoneId: 'zona-2', time: '17:30', durationMin: 30, days: ['ter','qui','sab'], enabled: true, skipIfSoilAbovePercent: 55 },
+  ],
+  events: [],
+});
+let state = freshState();
+let scheduleSeq = 3;
+
+function logEvent(type, message, source = 'sistema') {
+  state.events.unshift({ id: `evt-${Date.now()}`, at: new Date().toISOString(), type, message, source });
+  state.events = state.events.slice(0, 100);
+}
+
+// ---------- Regras de segurança (espelham o firmware real) ----------
+function setPump(id, on, source = 'api', durationMin = null) {
+  const pump = state.pumps[id];
+  if (!pump) return { error: 'bomba não encontrada', status: 404 };
+  if (on && id === 'irrigation' && state.tank.levelPercent <= pump.blockBelowPercent) {
+    logEvent('bloqueio', `Irrigação bloqueada: nível do reservatório em ${state.tank.levelPercent.toFixed(0)}% (mínimo ${pump.blockBelowPercent}%)`, source);
+    return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
+  }
+  if (on && id === 'well' && state.tank.levelPercent >= pump.autoStopAtPercent) {
+    return { error: 'reservatório cheio: boia de nível alto acionada', status: 409 };
+  }
+  if (pump.on !== on) {
+    pump.on = on;
+    pump.runtimeSec = 0;
+    logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
+  }
+  pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
+  return { ok: true };
+}
+
+// Simulação acelerada: 1s real ≈ 1min de operação, para ver o nível mexer.
+setInterval(() => {
+  state.device.uptimeSec += 1;
+  const { tank, pumps } = state;
+  if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
+  if (pumps.irrigation.on) {
+    tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
+    state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15);
+    state.flow.litersPerMinute = 18;
+    state.flow.totalLitersToday += 18;
+  } else {
+    state.flow.litersPerMinute = 0;
+    state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01);
+  }
+  tank.highFloat = tank.levelPercent >= 95;
+  tank.lowFloat = tank.levelPercent <= 15;
+
+  for (const [id, pump] of Object.entries(pumps)) {
+    if (!pump.on) continue;
+    pump.runtimeSec += 60;
+    if (pump.remainingMin != null) {
+      pump.remainingMin -= 1;
+      if (pump.remainingMin <= 0) {
+        setPump(id, false, 'temporizador');
+        continue;
+      }
+    }
+    if (pump.runtimeSec >= pump.maxRuntimeMin * 60) {
+      setPump(id, false, 'segurança');
+      logEvent('segurança', `${pump.label} desligada por tempo máximo (${pump.maxRuntimeMin} min)`);
+    }
+  }
+  if (pumps.well.on && tank.levelPercent >= pumps.well.autoStopAtPercent) setPump('well', false, 'boia');
+  if (pumps.irrigation.on && tank.levelPercent <= pumps.irrigation.blockBelowPercent) setPump('irrigation', false, 'boia');
+  if (!pumps.well.on && pumps.well.mode === 'auto' && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
+}, 1000);
+
+// ---------- HTTP ----------
+const send = (res, status, body) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS' });
+  res.end(JSON.stringify(body, null, 2));
+};
+const readBody = (req) => new Promise((resolve) => {
+  let data = '';
+  req.on('data', (c) => (data += c));
+  req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { resolve({}); } });
+});
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const route = url.pathname;
+  if (req.method === 'OPTIONS') return send(res, 204, {});
+
+  if (route === '/' && req.method === 'GET') {
+    const html = await readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(html);
+  }
+  if (route === '/api/health') return send(res, 200, { ok: true, deviceOnline: state.device.online });
+
+  const isWrite = ['POST', 'PATCH', 'DELETE'].includes(req.method);
+  if (isWrite && API_TOKEN && req.headers.authorization !== `Bearer ${API_TOKEN}`) {
+    return send(res, 401, { error: 'token inválido ou ausente' });
+  }
+
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, state);
+  if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
+
+  const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);
+  if (pumpMatch && req.method === 'POST') {
+    const body = await readBody(req);
+    if (typeof body.on !== 'boolean') return send(res, 400, { error: 'envie { "on": true } ou { "on": false }' });
+    if (body.mode) state.pumps[pumpMatch[1]].mode = body.mode;
+    const result = setPump(pumpMatch[1], body.on, body.source || 'api', body.durationMin || null);
+    return result.error ? send(res, result.status, result) : send(res, 200, { ok: true, pump: state.pumps[pumpMatch[1]] });
+  }
+
+  const zoneMatch = route.match(/^\/api\/zones\/([\w-]+)$/);
+  if (zoneMatch && req.method === 'POST') {
+    const zone = state.zones.find((z) => z.id === zoneMatch[1]);
+    if (!zone) return send(res, 404, { error: 'zona não encontrada' });
+    const body = await readBody(req);
+    zone.valveOn = Boolean(body.on);
+    logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
+    return send(res, 200, { ok: true, zone });
+  }
+
+  if (route === '/api/schedules' && req.method === 'GET') return send(res, 200, { schedules: state.schedules });
+  if (route === '/api/schedules' && req.method === 'POST') {
+    const body = await readBody(req);
+    const schedule = { id: `sch-${scheduleSeq++}`, target: 'irrigation', zoneId: body.zoneId || 'zona-1', time: body.time || '06:00', durationMin: body.durationMin || 20, days: body.days || ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: body.skipIfSoilAbovePercent ?? 55 };
+    state.schedules.push(schedule);
+    logEvent('agenda', `Programação criada: ${schedule.zoneId} às ${schedule.time} por ${schedule.durationMin} min`);
+    return send(res, 201, { ok: true, schedule });
+  }
+  const scheduleMatch = route.match(/^\/api\/schedules\/([\w-]+)$/);
+  if (scheduleMatch && req.method === 'PATCH') {
+    const schedule = state.schedules.find((s) => s.id === scheduleMatch[1]);
+    if (!schedule) return send(res, 404, { error: 'programação não encontrada' });
+    Object.assign(schedule, await readBody(req));
+    return send(res, 200, { ok: true, schedule });
+  }
+  if (scheduleMatch && req.method === 'DELETE') {
+    state.schedules = state.schedules.filter((s) => s.id !== scheduleMatch[1]);
+    return send(res, 200, { ok: true });
+  }
+
+  if (route === '/api/simulator/reset' && req.method === 'POST') {
+    state = freshState();
+    logEvent('sistema', 'Simulador reiniciado');
+    return send(res, 200, { ok: true });
+  }
+
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'POST /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events'] });
+});
+
+server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));
