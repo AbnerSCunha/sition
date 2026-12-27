@@ -36,6 +36,22 @@ let scheduleSeq = 3;
 
 
 // Agenda inteligente (rodada 2 do Codex): a central decide se a rega programada acontece.
+// Fusão 0.4.0 (Codex): próxima avaliação + motivos detalhados da agenda.
+const DAY_INDEX = { dom: 0, seg: 1, ter: 2, qua: 3, qui: 4, sex: 5, sab: 6 };
+function nextEvaluation(now) {
+  let best = null;
+  for (const sc of state.schedules.filter(s => s.enabled)) {
+    const [h, m] = sc.time.split(':').map(Number);
+    for (let add = 0; add < 8; add++) {
+      const d = new Date(now); d.setDate(d.getDate() + add); d.setHours(h, m, 0, 0);
+      if (d <= now) continue;
+      if (!sc.days.some(day => DAY_INDEX[day] === d.getDay())) continue;
+      if (!best || d < best.at) best = { at: d, scheduleId: sc.id, zoneId: sc.zoneId, time: sc.time, durationMin: sc.durationMin };
+      break;
+    }
+  }
+  return best && { ...best, at: best.at.toISOString() };
+}
 function agendaDecision() {
   const reasons = [];
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
@@ -45,6 +61,7 @@ function agendaDecision() {
   const inTariffWindow = mins >= 21 * 60 + 30 || mins < 6 * 60; // provisório, confirmar tarifa
   if (!inTariffWindow) reasons.push('fora da janela tarifária provisória (21h30–06h)');
   return { wouldIrrigate: reasons.length === 0, reasons,
+    evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
     rules: ['pular com chuva ≥8 mm/24h', 'pular com solo ≥55%', 'bloquear com reservatório ≤15%',
       'janela tarifária provisória 21h30–06h (confirmar tarifa real)'] };
 }
@@ -146,7 +163,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, state);
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision() });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
 
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);

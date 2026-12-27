@@ -139,17 +139,27 @@
     background:radial-gradient(ellipse at 50% 46%,rgba(255,255,255,.05) 52%,rgba(255,255,255,.20) 82%,rgba(255,255,255,.34));
     box-shadow:inset 0 2px 5px rgba(255,255,255,.35),inset 0 -6px 10px rgba(0,0,0,.22)}
   .tank3d .mark{position:absolute;right:-2px;font-size:9.5px;font-weight:700;color:rgba(255,255,255,.72);z-index:4}
+  /* acessibilidade — fusão 0.4.0 do Codex */
+  :focus-visible{outline:3px solid #f8de85;outline-offset:3px;border-radius:8px}
+  .skip{position:absolute;left:12px;top:-80px;z-index:30;padding:12px 16px;border-radius:12px;
+    background:#0d3940;color:var(--text);font-weight:700;text-decoration:none}
+  .skip:focus{top:8px}
+  .dot.off{background:var(--amber);box-shadow:0 0 12px var(--amber)}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+  @media (forced-colors: active){.card,.gicon,.switch,.chip{border:1px solid CanvasText}}
   .shadow3d{position:absolute;left:14px;right:14px;bottom:-7px;height:15px;border-radius:50%;
     background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 70%);filter:blur(3px)}
 </style>
 </head>
 <body>
-<div class="wrap">
+<a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<div class="wrap" id="conteudo" tabindex="-1">
   <header>
     <img src="/logo.webp" alt="Logo Sition" style="width:56px;height:56px;border-radius:17px;box-shadow:0 10px 28px rgba(0,0,0,.35),0 0 24px rgba(45,212,191,.28)">
     <div><h1>Siti<span>on</span></h1>
       <div class="sub">Automação inteligente do sítio · poço, reservatório e pomar</div></div>
-    <div class="badge"><span class="dot"></span><span id="conn">ESP32 simulado · online</span></div>
+    <div class="badge" role="status" aria-live="polite"><span class="dot" id="connDot"></span><span id="conn">conectando à central…</span></div>
   </header>
 
   <div class="grid">
@@ -195,7 +205,7 @@
 
     <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div></section>
 
-    <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px"></div></section>
+    <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
 
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
@@ -241,11 +251,24 @@ function pumpRow(id, p, emoji){
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
   return `<div class="row ${p.on ? 'on' : ''}"><div class="gicon">${emoji}</div>
     <div><b>${p.label}</b><small>${status}</small></div>
-    <button class="switch ${p.on ? 'on' : ''}" aria-label="ligar/desligar ${p.label}"
+    <button class="switch ${p.on ? 'on' : ''}" role="switch" aria-checked="${p.on}" data-key="pump-${id}"
+      aria-label="${p.label}: ${p.on ? 'ligada' : 'desligada'}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
+let lastOk = null;
 async function refresh(){
-  const s = await api('/api/status');
-  if (!s.tank){ $('conn').textContent = 'sem conexão com a central'; return; }
+  const focusKey = document.activeElement?.dataset?.key;
+  let s;
+  try { s = await api('/api/status'); } catch(e){ s = {}; }
+  if (!s.tank){
+    $('connDot').className = 'dot off';
+    $('conn').textContent = lastOk
+      ? 'sem conexão · última atualização ' + lastOk.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+      : 'sem conexão com a central';
+    return;
+  }
+  lastOk = new Date();
+  $('connDot').className = 'dot';
+  $('conn').textContent = 'ESP32 simulado · online · sinal ' + s.device.rssiDbm + ' dBm';
   const lvl = Math.round(s.tank.levelPercent);
   $('level').textContent = lvl + '%';
   $('water').style.height = lvl + '%';
@@ -265,9 +288,17 @@ async function refresh(){
   $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
     <div class="gicon">${z.valveOn ? ICONS.zoneOn : ICONS.zoneOff}</div>
     <div><b>${z.label}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}</small></div>
-    <button class="switch ${z.valveOn ? 'on' : ''}" aria-label="válvula ${z.label}"
+    <button class="switch ${z.valveOn ? 'on' : ''}" role="switch" aria-checked="${z.valveOn}" data-key="zone-${z.id}"
+      aria-label="Válvula ${z.label}: ${z.valveOn ? 'aberta' : 'fechada'}"
       onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>`).join('');
-  if (s.agenda) $('agendaBox').textContent = s.agenda.wouldIrrigate ? '✅ Agenda inteligente: condições ok para a próxima rega programada.' : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.';
+  if (s.agenda){
+    const nx = s.agenda.nextEvaluation;
+    const nxTxt = nx ? ' Próxima avaliação: ' + new Date(nx.at).toLocaleString('pt-BR',
+      {weekday:'short', hour:'2-digit', minute:'2-digit'}) + ' (' + ((s.zones.find(z=>z.id===nx.zoneId)||{}).label || nx.zoneId) + ', ' + nx.durationMin + ' min).' : '';
+    $('agendaBox').textContent = (s.agenda.wouldIrrigate
+      ? '✅ Agenda inteligente: condições ok para a próxima rega programada.'
+      : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt;
+  }
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>
@@ -277,6 +308,9 @@ async function refresh(){
     $('events').innerHTML = s.events.slice(0, 8).map(e => `<div class="event">
       <time>${new Date(e.at).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})}</time>
       <span>${e.message}</span><span class="src">${e.source}</span></div>`).join(''); }
+  if (focusKey && document.activeElement === document.body){
+    const el = document.querySelector(`[data-key="${focusKey}"]`); if (el) el.focus({preventScroll:true});
+  }
 }
 // Clima (Open-Meteo, gratuito) — coordenadas provisórias da região de Brumado/BA;
 // ajustar para o ponto exato do sítio.
