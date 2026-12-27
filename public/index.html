@@ -207,6 +207,8 @@
 
     <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
 
+    <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
+
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
         <span>Boia de nível alto corta o poço</span>
@@ -300,6 +302,10 @@ async function refresh(){
       : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt
       + (s.agenda.alerts && s.agenda.alerts.length ? ' ⚠️ ' + s.agenda.alerts.join(' ') : '');
   }
+  const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
+  $('alerts').innerHTML = (s.alerts && s.alerts.length)
+    ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
+    : '<div class="event">Nenhum alerta agora. ✅</div>';
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>

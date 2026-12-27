@@ -52,6 +52,11 @@ try {
   assert.equal(typeof ag.tariff.inside, 'boolean', 'tarifa em blocos avaliada');
   assert.ok(Array.isArray(ag.alerts), 'alertas de solo expostos');
 
+  // 7. Alertas derivados do estado (nível/offline/tempo/fluxo/travas)
+  const st = await status();
+  assert.ok(Array.isArray(st.alerts), 'alertas do estado expostos');
+  assert.ok(st.alerts.some((a) => a.id === 'manual-hold-well'), 'manualHold vira alerta info');
+
   console.log('✅ Todos os testes passaram');
 } finally {
   server.kill();

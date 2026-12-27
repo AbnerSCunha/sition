@@ -4,6 +4,7 @@
 // são publicados no tópico do dispositivo, em vez de alterar o objeto local.
 import http from 'node:http';
 import { soilAssessment, energySplit } from './lib/regras.mjs';
+import { deriveAlerts } from './lib/alertas.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -174,7 +175,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision() });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
 
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);
