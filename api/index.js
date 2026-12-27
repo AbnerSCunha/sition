@@ -12,8 +12,8 @@ function freshState() {
     soil: { moisturePercent: 38 },
     flow: { litersPerMinute: 0, totalLitersToday: 0 },
     pumps: {
-      well: { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, remainingMin: null },
-      irrigation: { label: 'Bomba de irrigação', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60, remainingMin: null },
+      well: { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, remainingMin: null, manualHold: false, lockout: false },
+      irrigation: { label: 'Bomba de irrigação', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60, remainingMin: null, manualHold: false, lockout: false },
     },
     zones: [
       { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
@@ -40,12 +40,19 @@ function setPump(id, on, source = 'api', durationMin = null) {
     logEvent('bloqueio', 'Irrigação bloqueada: nível do reservatório abaixo de 15%', source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
   }
+  if (on && id === 'irrigation' && !state.zones.some(z => z.valveOn)) {
+    logEvent('bloqueio', 'Irrigação bloqueada: nenhuma válvula de zona aberta', source);
+    return { error: 'abra uma válvula de zona antes de ligar a irrigação', status: 409 };
+  }
   if (on && id === 'well' && state.tank.levelPercent >= 95) {
     return { error: 'reservatório cheio: boia de nível alto acionada', status: 409 };
   }
   if (pump.on !== on) {
     pump.on = on;
     pump.runtimeSec = 0;
+    if (on) { pump.manualHold = false; pump.lockout = false; }
+    else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
+    else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
   }
   pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
@@ -80,7 +87,7 @@ function advance() {
     }
     if (pumps.well.on && tank.levelPercent >= 95) setPump('well', false, 'boia');
     if (pumps.irrigation.on && tank.levelPercent <= 15) setPump('irrigation', false, 'boia');
-    if (!pumps.well.on && pumps.well.mode === 'auto' && tank.levelPercent <= 35) setPump('well', true, 'automático');
+    if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= 35) setPump('well', true, 'automático');
   }
 }
 
@@ -109,6 +116,7 @@ export default function handler(req, res) {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
     if (!zone) return res.status(404).json({ error: 'zona não encontrada' });
     zone.valveOn = Boolean(req.body?.on);
+    if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
     logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, req.body?.source || 'api');
     return res.json({ ok: true, zone });
   }

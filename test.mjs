@@ -14,8 +14,13 @@ const status = async () => (await fetch(base + '/api/status')).json();
 
 try {
   await sleep(600);
+  // 0. Irrigação sem válvula aberta é bloqueada (correção do Codex)
+  let r = await post('/api/pumps/irrigation', { on: true, source: 'teste' });
+  assert.equal(r.status, 409, 'sem válvula aberta deveria bloquear');
+  await post('/api/zones/zona-1', { on: true, source: 'teste' });
+
   // 1. Liga irrigação por 2 min (simulação acelerada: ~2s) e desliga sozinha
-  let r = await post('/api/pumps/irrigation', { on: true, durationMin: 2, source: 'teste' });
+  r = await post('/api/pumps/irrigation', { on: true, durationMin: 2, source: 'teste' });
   assert.equal(r.status, 200);
   assert.equal((await status()).pumps.irrigation.on, true);
   await sleep(2600);
@@ -29,6 +34,16 @@ try {
   const events = (await (await fetch(base + '/api/events')).json()).events;
   assert.ok(events.some((e) => e.source === 'teste'), 'evento com origem teste');
   assert.ok(events.some((e) => e.source === 'temporizador'), 'evento do temporizador');
+
+  // 4. Fechar a última válvula desliga a irrigação
+  await post('/api/pumps/irrigation', { on: true, source: 'teste' });
+  await post('/api/zones/zona-1', { on: false, source: 'teste' });
+  assert.equal((await status()).pumps.irrigation.on, false, 'fechar válvula deveria desligar a bomba');
+
+  // 5. Desligamento manual não é anulado pelo automático
+  await post('/api/pumps/well', { on: true, source: 'teste' });
+  await post('/api/pumps/well', { on: false, source: 'teste' });
+  assert.equal((await status()).pumps.well.manualHold, true, 'manualHold deveria travar o automático');
 
   console.log('✅ Todos os testes passaram');
 } finally {

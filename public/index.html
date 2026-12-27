@@ -132,6 +132,8 @@ async function togglePump(id, on){
   await api('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({on, source:'site'})}); refresh(); }
 async function timed(id, min){
+  if (id === 'irrigation') await api('/api/zones/zona-1', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({on:true, source:'site'})});
   await api('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({on:true, durationMin:min, source:'site'})}); refresh(); }
 async function toggleZone(id, on){

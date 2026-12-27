@@ -18,8 +18,8 @@ const freshState = () => ({
   soil: { moisturePercent: 38 },
   flow: { litersPerMinute: 0, totalLitersToday: 0 },
   pumps: {
-    well:       { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, autoStartBelowPercent: 35, autoStopAtPercent: 95 },
-    irrigation: { label: 'Bomba de irrigação',      on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60,  blockBelowPercent: 15 },
+    well:       { label: 'Bomba do poço artesiano', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 120, autoStartBelowPercent: 35, autoStopAtPercent: 95, remainingMin: null, manualHold: false, lockout: false },
+    irrigation: { label: 'Bomba de irrigação',      on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60,  blockBelowPercent: 15 , remainingMin: null, manualHold: false, lockout: false },
   },
   zones: [
     { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
@@ -47,12 +47,19 @@ function setPump(id, on, source = 'api', durationMin = null) {
     logEvent('bloqueio', `Irrigação bloqueada: nível do reservatório em ${state.tank.levelPercent.toFixed(0)}% (mínimo ${pump.blockBelowPercent}%)`, source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
   }
+  if (on && id === 'irrigation' && !state.zones.some(z => z.valveOn)) {
+    logEvent('bloqueio', 'Irrigação bloqueada: nenhuma válvula de zona aberta', source);
+    return { error: 'abra uma válvula de zona antes de ligar a irrigação', status: 409 };
+  }
   if (on && id === 'well' && state.tank.levelPercent >= pump.autoStopAtPercent) {
     return { error: 'reservatório cheio: boia de nível alto acionada', status: 409 };
   }
   if (pump.on !== on) {
     pump.on = on;
     pump.runtimeSec = 0;
+    if (on) { pump.manualHold = false; pump.lockout = false; }
+    else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
+    else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
   }
   pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
@@ -93,7 +100,7 @@ setInterval(() => {
   }
   if (pumps.well.on && tank.levelPercent >= pumps.well.autoStopAtPercent) setPump('well', false, 'boia');
   if (pumps.irrigation.on && tank.levelPercent <= pumps.irrigation.blockBelowPercent) setPump('irrigation', false, 'boia');
-  if (!pumps.well.on && pumps.well.mode === 'auto' && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
+  if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
 }, 1000);
 
 // ---------- HTTP ----------
@@ -142,6 +149,7 @@ const server = http.createServer(async (req, res) => {
     if (!zone) return send(res, 404, { error: 'zona não encontrada' });
     const body = await readBody(req);
     zone.valveOn = Boolean(body.on);
+    if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
     logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
     return send(res, 200, { ok: true, zone });
   }
