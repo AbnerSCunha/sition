@@ -22,7 +22,7 @@ autenticada para um assistente de IA operar o sítio por chat.
 
 ```bash
 node server.mjs        # http://localhost:3333
-node test.mjs          # testes das regras de segurança
+npm test               # testes de segurança, regras, alertas, histórico e consumo
 API_TOKEN=segredo node server.mjs   # protege os comandos
 ```
 
@@ -30,7 +30,7 @@ API_TOKEN=segredo node server.mjs   # protege os comandos
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/api/status` | Nível, bombas, zonas, solo, vazão, programações |
+| GET | `/api/status` | Nível, bombas, zonas, solo, vazão, programações, alertas, histórico 24h e consumo estimado por bomba |
 | POST | `/api/pumps/well` · `/api/pumps/irrigation` | `{ "on": true, "durationMin": 20 }` |
 | POST | `/api/zones/:id` | Abre/fecha válvula da zona |
 | GET/POST/PATCH/DELETE | `/api/schedules` | Programações de irrigação |

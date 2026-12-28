@@ -1,6 +1,7 @@
 import { soilAssessment, energySplit } from '../lib/regras.mjs';
 import { deriveAlerts } from '../lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from '../lib/historico.mjs';
+import { seedEnergy, recordEnergy, estimateEnergy } from '../lib/consumo.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -30,6 +31,7 @@ function freshState() {
   };
   // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
   s.history = seedHistory(s, Date.now());
+  s.energy = seedEnergy();
   return s;
 }
 if (!state) state = freshState();
@@ -52,6 +54,9 @@ function nextEvaluation(now) {
   }
   return best && { ...best, at: best.at.toISOString() };
 }
+// Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
+const TARIFF_RULES = { blocks: [{ start: '21:30', end: '06:00' }] };
+const insideTariffAt = (at) => energySplit(TARIFF_RULES, at, at + 1).insideMs === 1;
 function agendaDecision() {
   const reasons = [];
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
@@ -64,13 +69,12 @@ function agendaDecision() {
   const soil = soilAssessment(readings, calibration, state.soil.limitPercent, at);
   if (soil.veto) reasons.push('solo úmido nas duas profundidades (≥' + state.soil.limitPercent + '%)');
   // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
-  const tariffRules = { blocks: [{ start: '21:30', end: '06:00' }] };
-  const insideTariff = energySplit(tariffRules, at, at + 1).insideMs === 1;
+  const insideTariff = insideTariffAt(at);
   if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
   return { wouldIrrigate: reasons.length === 0, reasons, alerts: soil.alerts,
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
-    tariff: { inside: insideTariff, blocks: tariffRules.blocks, provisional: true },
+    tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
     rules: ['pular com chuva ≥8 mm/24h', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
       'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)'] };
@@ -115,6 +119,8 @@ function advance() {
   lastTick = now;
   for (let i = 0; i < steps; i++) {
     const { tank, pumps } = state;
+    // 1 passo = 1 min simulado: contabiliza energia na janela tarifária atual.
+    recordEnergy(state.energy, pumps, 1, insideTariffAt(now));
     if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
     if (pumps.irrigation.on) {
       tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
@@ -149,7 +155,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), historySimulated: true, historySummary: summarizeHistory(state.history) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
 
   const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);

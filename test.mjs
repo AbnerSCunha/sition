@@ -57,6 +57,14 @@ try {
   assert.ok(Array.isArray(st.alerts), 'alertas do estado expostos');
   assert.ok(st.alerts.some((a) => a.id === 'manual-hold-well'), 'manualHold vira alerta info');
 
+  // 8. Consumo estimado por bomba (tempo × potência, premissas provisórias)
+  assert.ok(st.energy?.pumps?.well, 'energia do poço exposta');
+  assert.equal(st.energy.pumps.well.powerKw, 1.1, 'poço 1,1 kW presumido (1 HP)');
+  assert.equal(st.energy.pumps.irrigation.powerKw, null, 'irrigação sem potência inventada');
+  assert.equal(st.energy.pumps.irrigation.kwhToday, null);
+  assert.ok(st.energy.pumps.well.costTodayBrl.min <= st.energy.pumps.well.costTodayBrl.max, 'custo como faixa');
+  assert.equal(st.energy.provisional, true, 'premissas declaradas provisórias');
+
   console.log('✅ Todos os testes passaram');
 } finally {
   server.kill();

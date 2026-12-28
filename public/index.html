@@ -215,6 +215,10 @@
 
     <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
 
+    <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
+      <div id="energy"><div class="event">Calculando consumo…</div></div>
+      <div class="hist-stats" id="energyNote"></div></section>
+
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
         <span>Boia de nível alto corta o poço</span>
@@ -310,6 +314,30 @@ function renderHistory(s){
       + `<span>Solo 40 cm <b>${Math.round(sum.soil40.last)}%</b> (média ${Math.round(sum.soil40.avg)}%)</span>`;
   }
 }
+
+function renderEnergy(s){
+  const e = s.energy;
+  if (!e || !e.pumps){ $('energy').innerHTML = '<div class="event">Consumo indisponível.</div>'; return; }
+  const brl = v => v.toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
+  const row = (id, icon) => {
+    const p = e.pumps[id], label = (s.pumps[id] || {}).label || id;
+    const detail = p.powerKw === null
+      ? `${p.runtimeMinToday} min hoje · potência a definir (bomba não comprada)`
+      : `${p.runtimeMinToday} min hoje (${p.insideMin} na janela · ${p.outsideMin} fora) · ${p.kwhToday.toLocaleString('pt-BR')} kWh`;
+    const cost = p.costTodayBrl === null ? '—'
+      : (p.costTodayBrl.min === p.costTodayBrl.max ? brl(p.costTodayBrl.max)
+        : brl(p.costTodayBrl.min) + '–' + brl(p.costTodayBrl.max));
+    return `<div class="row"><div class="gicon">${icon}</div>
+      <div><b>${label}</b><small>${detail}</small></div>
+      <span class="src" style="font-size:13px">${cost}</span></div>`;
+  };
+  $('energy').innerHTML = row('well', ICONS.well) + row('irrigation', ICONS.irrigation);
+  const t = e.totals;
+  $('energyNote').innerHTML =
+    `<span>Total estimado hoje <b>${t.kwhToday.toLocaleString('pt-BR')} kWh</b> · <b>${brl(t.costTodayBrl.min)}–${brl(t.costTodayBrl.max)}</b></span>`
+    + `<span>Faixa: mínimo com desconto de irrigante de ${e.irrigantDiscountPercent}% na janela, máximo sem desconto. Tarifa ilustrativa de ${brl(e.pricePerKwhBrl)}/kWh e poço a 1,1 kW presumido — confirmar na conta de luz e na placa do motor.</span>`;
+}
+
 let lastOk = null;
 async function refresh(){
   const focusKey = document.activeElement?.dataset?.key;
@@ -361,6 +389,7 @@ async function refresh(){
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
   renderHistory(s);
+  renderEnergy(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>
