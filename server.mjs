@@ -13,6 +13,7 @@ import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from './lib/relatorio.mjs';
 import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from './lib/cenarios.mjs';
+import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from './lib/clima.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -48,6 +49,7 @@ const freshState = () => {
   s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
   s.scenarioState = freshScenario();
+  s.weather = freshWeather();
   return s;
 };
 let state = freshState();
@@ -90,15 +92,20 @@ function agendaDecision() {
   const readings = state.soil.layers.map(l => ({ at, raw: l.percent, valid: true }));
   const soil = soilAssessment(readings, calibration, state.soil.limitPercent, at);
   if (soil.veto) reasons.push('solo úmido nas duas profundidades (≥' + state.soil.limitPercent + '%)');
+  // Veto de clima: chuva prevista ≥8 mm/24h com previsão fresca pula a
+  // rega programada; previsão ausente/vencida alerta e a agenda segue.
+  const weather = weatherAssessment(state.weather, at);
+  if (weather.veto) reasons.push(weather.reason);
   // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
   const insideTariff = insideTariffAt(at);
   if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
-  return { wouldIrrigate: reasons.length === 0, reasons, alerts: soil.alerts,
+  return { wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+    weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
-    rules: ['pular com chuva ≥8 mm/24h', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
+    rules: ['pular com chuva prevista ≥8 mm/24h (previsão fresca ≤6h; sem previsão ou vencida, agenda segue com alerta)', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
       'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)',
       'modo chuva/férias suspende a irrigação; pausa geral bloqueia as duas bombas'] };
 }
@@ -243,7 +250,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -373,6 +380,23 @@ const server = http.createServer(async (req, res) => {
     });
     return send(res, r.status, r.body);
   }
+  if (route === '/api/weather' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'weather', body, () => {
+      const { weather, error } = parseWeatherRequest(body);
+      if (error) return { status: 400, body: { error } };
+      const wasSkipping = weatherAssessment(state.weather).veto;
+      state.weather = weather;
+      const summary = weatherSummary(state.weather);
+      if (summary.skipIrrigation !== wasSkipping) {
+        logEvent('clima', summary.skipIrrigation
+          ? `Chuva prevista de ${summary.rainNext24hMm} mm/24h — rega programada será pulada`
+          : 'Previsão sem chuva relevante — rega programada liberada pelo clima', body.source || 'api');
+      }
+      return { body: { ok: true, weather: summary } };
+    });
+    return send(res, r.status, r.body);
+  }
   if (route === '/api/simulator/reset' && req.method === 'POST') {
     state = freshState();
     commandRegistry = freshCommandRegistry();
@@ -380,7 +404,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

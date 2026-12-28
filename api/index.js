@@ -8,6 +8,7 @@ import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/relatorio.mjs';
 import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from '../lib/cenarios.mjs';
+import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from '../lib/clima.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -42,6 +43,7 @@ function freshState() {
   s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
   s.scenarioState = freshScenario();
+  s.weather = freshWeather();
   return s;
 }
 if (!state) state = freshState();
@@ -82,15 +84,20 @@ function agendaDecision() {
   const readings = state.soil.layers.map(l => ({ at, raw: l.percent, valid: true }));
   const soil = soilAssessment(readings, calibration, state.soil.limitPercent, at);
   if (soil.veto) reasons.push('solo úmido nas duas profundidades (≥' + state.soil.limitPercent + '%)');
+  // Veto de clima: chuva prevista ≥8 mm/24h com previsão fresca pula a
+  // rega programada; previsão ausente/vencida alerta e a agenda segue.
+  const weather = weatherAssessment(state.weather, at);
+  if (weather.veto) reasons.push(weather.reason);
   // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
   const insideTariff = insideTariffAt(at);
   if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
-  return { wouldIrrigate: reasons.length === 0, reasons, alerts: soil.alerts,
+  return { wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+    weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
-    rules: ['pular com chuva ≥8 mm/24h', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
+    rules: ['pular com chuva prevista ≥8 mm/24h (previsão fresca ≤6h; sem previsão ou vencida, agenda segue com alerta)', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
       'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)',
       'modo chuva/férias suspende a irrigação; pausa geral bloqueia as duas bombas'] };
 }
@@ -209,7 +216,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -332,6 +339,23 @@ export default function handler(req, res) {
       if (result.error) return { status: result.status, body: { error: result.error } };
       logEvent('cenario', result.message, body.source || 'api');
       return { body: { ok: true, scenario: result.summary, message: result.message } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (path === 'weather' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'weather', body, () => {
+      const { weather, error } = parseWeatherRequest(body);
+      if (error) return { status: 400, body: { error } };
+      const wasSkipping = weatherAssessment(state.weather).veto;
+      state.weather = weather;
+      const summary = weatherSummary(state.weather);
+      if (summary.skipIrrigation !== wasSkipping) {
+        logEvent('clima', summary.skipIrrigation
+          ? `Chuva prevista de ${summary.rainNext24hMm} mm/24h — rega programada será pulada`
+          : 'Previsão sem chuva relevante — rega programada liberada pelo clima', body.source || 'api');
+      }
+      return { body: { ok: true, weather: summary } };
     });
     return res.status(r.status).json(r.body);
   }

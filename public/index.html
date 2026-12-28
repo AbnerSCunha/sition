@@ -189,6 +189,11 @@
       </div>
       <div class="days" id="wDays"></div>
       <div class="advice" id="wAdvice">Analisando a previsão para a próxima rega…</div>
+      <div class="chips">
+        <button class="chip" data-key="weather-sim-rain" onclick="setWeatherSim(12)">🌧️ Simular chuva 12 mm/24h</button>
+        <button class="chip" data-key="weather-sim-clear" onclick="setWeatherSim(null)">☀️ Limpar previsão</button>
+      </div>
+      <div class="hist-stats"><span>Chuva prevista ≥8 mm nas próximas 24h (previsão fresca) pula a rega programada na agenda — ligar na mão continua possível. A previsão real (Open-Meteo) é registrada na central a cada 30 min e substitui a simulada.</span></div>
     </section>
 
     <section class="card"><h2>💧 Reservatório</h2>
@@ -320,6 +325,14 @@ async function timed(id, min){
 async function setMode(mode, durationHours){
   await api('/api/mode', {method:'POST', headers:{'Content-Type':'application/json'},
     body: cmd({mode, durationHours, source:'site'})}); refresh(); }
+async function setWeatherSim(mm){
+  const body = mm == null ? {clear:true, source:'site'} : {rainNext24hMm:mm, rainProbabilityPercent:80, source:'site-simulado'};
+  const r = await api('/api/weather', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd(body)});
+  $('wAdvice').textContent = mm == null
+    ? '☀️ Previsão limpa — agenda segue sem veto de clima até a próxima previsão real.'
+    : '🌧️ Chuva simulada de ' + mm + ' mm/24h registrada — a agenda pula a rega programada (veja Programações).';
+  refresh(); }
 async function setScenario(scenario){
   const r = await api('/api/simulator/scenario', {method:'POST', headers:{'Content-Type':'application/json'},
     body: cmd({scenario, source:'site'})});
@@ -565,6 +578,7 @@ async function weather(){
   try{
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}`
       + '&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m'
+      + '&hourly=precipitation'
       + '&daily=weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,'
       + 'temperature_2m_min,et0_fao_evapotranspiration&timezone=America%2FBahia&forecast_days=3';
     const w = await (await fetch(url)).json();
@@ -580,10 +594,17 @@ async function weather(){
       <b>${Math.round(d.temperature_2m_min[i])}° – ${Math.round(d.temperature_2m_max[i])}°</b>
       <div class="rain">💧 ${d.precipitation_sum[i].toFixed(1)} mm · ${d.precipitation_probability_max[i] ?? 0}%</div>
       </div>`).join('');
-    const rain = d.precipitation_sum[0] + d.precipitation_sum[1];
+    // Chuva das próximas 24h (horária) registrada na central: é ela que
+    // veta a rega programada na agenda (≥8 mm, previsão fresca ≤6h).
+    const startIdx = Math.max(0, w.hourly.time.findIndex(t => t >= c.time.slice(0, 13)));
+    const rain24 = w.hourly.precipitation.slice(startIdx, startIdx + 24)
+      .reduce((sum, v) => sum + (v || 0), 0);
     const prob = Math.max(d.precipitation_probability_max[0] || 0, d.precipitation_probability_max[1] || 0);
-    $('wAdvice').textContent = rain >= 8
-      ? `🌧️ Chuva prevista de ${rain.toFixed(1)} mm entre hoje e amanhã — recomendação: pular ou encurtar a próxima rega do pomar.`
+    api('/api/weather', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: cmd({rainNext24hMm: Math.round(rain24 * 10) / 10, rainProbabilityPercent: prob, source:'open-meteo'})})
+      .then(() => refresh()).catch(() => {});
+    $('wAdvice').textContent = rain24 >= 8
+      ? `🌧️ Chuva prevista de ${rain24.toFixed(1)} mm nas próximas 24h — registrada na central: a rega programada será pulada.`
       : prob >= 60
       ? `🌦️ ${prob}% de chance de chuva — vale esperar a confirmação antes de encharcar as bacias.`
       : `☀️ Sem chuva relevante prevista e evapotranspiração de ${d.et0_fao_evapotranspiration[0].toFixed(1)} mm/dia — rega do pomar segue o programado, de preferência cedo da manhã.`;
