@@ -5,6 +5,7 @@
 import http from 'node:http';
 import { soilAssessment, energySplit } from './lib/regras.mjs';
 import { deriveAlerts } from './lib/alertas.mjs';
+import { seedHistory, recordSample, summarizeHistory } from './lib/historico.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -14,7 +15,8 @@ const API_TOKEN = process.env.API_TOKEN || ''; // defina em produção
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- Estado simulado do ESP32 ----------
-const freshState = () => ({
+const freshState = () => {
+  const s = {
   device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58, uptimeSec: 0 },
   tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
   soil: { moisturePercent: 38, limitPercent: 55, layers: [{ depthCm: 15, percent: 38 }, { depthCm: 40, percent: 44 }] },
@@ -32,7 +34,11 @@ const freshState = () => ({
     { id: 'sch-2', target: 'irrigation', zoneId: 'zona-2', time: '17:30', durationMin: 30, days: ['ter','qui','sab'], enabled: true, skipIfSoilAbovePercent: 55 },
   ],
   events: [],
-});
+  };
+  // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
+  s.history = seedHistory(s, Date.now());
+  return s;
+};
 let state = freshState();
 let scheduleSeq = 3;
 
@@ -145,6 +151,7 @@ setInterval(() => {
   if (pumps.well.on && tank.levelPercent >= pumps.well.autoStopAtPercent) setPump('well', false, 'boia');
   if (pumps.irrigation.on && tank.levelPercent <= pumps.irrigation.blockBelowPercent) setPump('irrigation', false, 'boia');
   if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
+  recordSample(state.history, state, Date.now());
 }, 1000);
 
 // ---------- HTTP ----------
@@ -175,7 +182,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), historySimulated: true, historySummary: summarizeHistory(state.history) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
 
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);

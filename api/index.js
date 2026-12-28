@@ -1,5 +1,6 @@
 import { soilAssessment, energySplit } from '../lib/regras.mjs';
 import { deriveAlerts } from '../lib/alertas.mjs';
+import { seedHistory, recordSample, summarizeHistory } from '../lib/historico.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -8,7 +9,7 @@ let lastTick = Date.now();
 let scheduleSeq = 3;
 
 function freshState() {
-  return {
+  const s = {
     device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58 },
     tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
     soil: { moisturePercent: 38, limitPercent: 55, layers: [{ depthCm: 15, percent: 38 }, { depthCm: 40, percent: 44 }] },
@@ -27,6 +28,9 @@ function freshState() {
     ],
     events: [],
   };
+  // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
+  s.history = seedHistory(s, Date.now());
+  return s;
 }
 if (!state) state = freshState();
 
@@ -107,7 +111,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
 function advance() {
   const now = Date.now();
   const steps = Math.min(3600, Math.floor((now - lastTick) / 1000));
-  if (steps <= 0) return;
+  if (steps <= 0) { recordSample(state.history, state, now); return; }
   lastTick = now;
   for (let i = 0; i < steps; i++) {
     const { tank, pumps } = state;
@@ -133,6 +137,7 @@ function advance() {
     if (pumps.irrigation.on && tank.levelPercent <= 15) setPump('irrigation', false, 'boia');
     if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= 35) setPump('well', true, 'automático');
   }
+  recordSample(state.history, state, now);
 }
 
 export default function handler(req, res) {
@@ -144,7 +149,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), historySimulated: true, historySummary: summarizeHistory(state.history) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
 
   const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);

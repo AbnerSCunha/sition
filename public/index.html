@@ -109,6 +109,12 @@
   .safety span{font-size:12.5px;font-weight:600;background:rgba(255,255,255,.07);
     border:1px solid rgba(255,255,255,.12);padding:7px 12px;border-radius:999px;color:var(--muted)}
   footer{color:var(--muted);font-size:13px;text-align:center;margin-top:28px;font-weight:500}
+  /* histórico 24h */
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:8px}
+  .legend i{display:inline-block;width:18px;height:4px;border-radius:99px;vertical-align:middle;margin-right:6px}
+  .hist-stats{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted);font-weight:600}
+  .hist-stats b{color:var(--text)}
+  #historyChart svg{width:100%;height:auto;display:block}
 
   /* ícones glassmorphism */
   .gicon{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;flex:none;position:relative;
@@ -219,6 +225,16 @@
         <span>Tempo máximo por acionamento</span>
       </div></section>
 
+    <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
+      <div class="legend">
+        <span><i style="background:#38bdf8"></i>Reservatório</span>
+        <span><i style="background:#34d399"></i>Solo 15 cm</span>
+        <span><i style="background:#fcd34d"></i>Solo 40 cm</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#f87171 0 5px,transparent 5px 9px)"></i>mín. irrigação 15%</span>
+      </div>
+      <div id="historyChart"><div class="event">Carregando histórico…</div></div>
+      <div class="hist-stats" id="historyStats"></div></section>
+
     <section class="card full"><h2>📜 Últimos acontecimentos</h2>
       <div id="events"><div class="event">Nenhum acionamento ainda nesta sessão.</div></div></section>
   </div>
@@ -256,6 +272,44 @@ function pumpRow(id, p, emoji){
     <button class="switch ${p.on ? 'on' : ''}" role="switch" aria-checked="${p.on}" data-key="pump-${id}"
       aria-label="${p.label}: ${p.on ? 'ligada' : 'desligada'}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
+function renderHistory(s){
+  const pts = s.history || [];
+  if (pts.length < 2){ $('historyChart').innerHTML = '<div class="event">Histórico ainda curto.</div>'; return; }
+  const W = 720, H = 210, L = 36, R = 12, T = 10, B = 26;
+  const t0 = Date.parse(pts[0].at), t1 = Date.parse(pts[pts.length - 1].at) || t0 + 1;
+  const x = p => L + (W - L - R) * (Date.parse(p.at) - t0) / Math.max(1, t1 - t0);
+  const y = v => T + (H - T - B) * (1 - Math.max(0, Math.min(100, v)) / 100);
+  const line = (key, color, width, dash) => `<polyline fill="none" stroke="${color}" stroke-width="${width}"`
+    + (dash ? ` stroke-dasharray="${dash}"` : '') + ' stroke-linejoin="round" stroke-linecap="round" points="'
+    + pts.map(p => x(p).toFixed(1) + ',' + y(p[key]).toFixed(1)).join(' ') + '"/>';
+  const grid = [0, 25, 50, 75, 100].map(v =>
+    `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,.10)"/>`
+    + `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="rgba(235,245,238,.55)" font-weight="600">${v}%</text>`).join('');
+  const hour = ms => new Date(ms).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+  const ticks = [0, .25, .5, .75, 1].map(f => {
+    const tx = L + (W - L - R) * f;
+    return `<text x="${tx}" y="${H - 8}" text-anchor="middle" font-size="11" fill="rgba(235,245,238,.55)" font-weight="600">${hour(t0 + (t1 - t0) * f)}</text>`;
+  }).join('');
+  const area = `<polygon fill="rgba(56,189,248,.14)" points="${L},${y(0)} `
+    + pts.map(p => x(p).toFixed(1) + ',' + y(p.levelPercent).toFixed(1)).join(' ')
+    + ` ${W - R},${y(0)}"/>`;
+  const sum = s.historySummary;
+  const label = sum ? `Gráfico das últimas 24 horas: reservatório agora em ${Math.round(sum.level.last)}%, `
+    + `mínimo ${Math.round(sum.level.min)}%, máximo ${Math.round(sum.level.max)}%; `
+    + `solo a 15 cm em ${Math.round(sum.soil15.last)}% e a 40 cm em ${Math.round(sum.soil40.last)}%.` : 'Gráfico do histórico.';
+  $('historyChart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">`
+    + grid + area
+    + `<line x1="${L}" x2="${W - R}" y1="${y(15)}" y2="${y(15)}" stroke="#f87171" stroke-width="1.4" stroke-dasharray="5 4" opacity=".8"/>`
+    + line('soil40Percent', '#fcd34d', 2, '1 0') + line('soil15Percent', '#34d399', 2.2)
+    + line('levelPercent', '#38bdf8', 2.8) + ticks + '</svg>';
+  if (sum){
+    const delta = (sum.level.delta >= 0 ? '+' : '') + Math.round(sum.level.delta) + ' p.p. em 24h';
+    $('historyStats').innerHTML =
+      `<span>Reservatório <b>${Math.round(sum.level.last)}%</b> · mín ${Math.round(sum.level.min)}% · máx ${Math.round(sum.level.max)}% · <b>${delta}</b></span>`
+      + `<span>Solo 15 cm <b>${Math.round(sum.soil15.last)}%</b> (média ${Math.round(sum.soil15.avg)}%)</span>`
+      + `<span>Solo 40 cm <b>${Math.round(sum.soil40.last)}%</b> (média ${Math.round(sum.soil40.avg)}%)</span>`;
+  }
+}
 let lastOk = null;
 async function refresh(){
   const focusKey = document.activeElement?.dataset?.key;
@@ -306,6 +360,7 @@ async function refresh(){
   $('alerts').innerHTML = (s.alerts && s.alerts.length)
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
+  renderHistory(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>

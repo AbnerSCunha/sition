@@ -1,1 +1,14 @@
-{"description":"Automação de sítio com ESP32: poço artesiano, reservatórios e irrigação inteligente","engines":{"node":">=18"},"name":"sition","private":true,"scripts":{"start":"node server.mjs","test":"node test.mjs"},"type":"module","version":"0.1.0"}
+{
+  "description": "Automação de sítio com ESP32: poço artesiano, reservatórios e irrigação inteligente",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "sition",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs && node test-regras.mjs && node test-alertas.mjs && node test-historico.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
