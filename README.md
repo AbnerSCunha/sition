@@ -22,7 +22,7 @@ autenticada para um assistente de IA operar o sítio por chat.
 
 ```bash
 node server.mjs        # http://localhost:3333
-npm test               # testes de segurança, regras, alertas, histórico e consumo
+npm test               # testes de segurança, regras, alertas, histórico, consumo, modos e comandos
 API_TOKEN=segredo node server.mjs   # protege os comandos
 ```
 
@@ -30,11 +30,15 @@ API_TOKEN=segredo node server.mjs   # protege os comandos
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/api/status` | Nível, bombas, zonas, solo, vazão, programações, alertas, histórico 24h e consumo estimado por bomba |
+| GET | `/api/status` | Nível, bombas, zonas, solo, vazão, programações, alertas, modo de operação, histórico 24h e consumo estimado por bomba |
 | POST | `/api/pumps/well` · `/api/pumps/irrigation` | `{ "on": true, "durationMin": 20 }` |
 | POST | `/api/zones/:id` | Abre/fecha válvula da zona |
 | GET/POST/PATCH/DELETE | `/api/schedules` | Programações de irrigação |
 | GET | `/api/events` | Histórico de acionamentos e bloqueios |
+| POST (comandos) | bombas, zonas, modo e programações aceitam `commandId` (repetir o mesmo não executa de novo; devolve `duplicate: true`) e `expiresAt`/`expiresInSec` (máx. 5 min; expirado = 410, não executa) |
+| POST | `/api/mode` | Modo de operação: `normal`, `chuva`/`ferias` (suspendem a irrigação, poço segue enchendo) ou `pausa` (bloqueia as duas bombas); aceita `durationHours` ou `until` |
+| GET | `/api/backup` · `/api/backup/events.csv` | Backup JSON (zonas, programações, limites, eventos) e eventos em CSV |
+| POST | `/api/backup/import` | Importa backup validado (tudo ou nada; nunca liga bomba nem alonga rega além de 60 min) |
 
 ## Estrutura
 

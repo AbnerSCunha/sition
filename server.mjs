@@ -7,6 +7,9 @@ import { soilAssessment, energySplit } from './lib/regras.mjs';
 import { deriveAlerts } from './lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from './lib/historico.mjs';
 import { seedEnergy, recordEnergy, estimateEnergy } from './lib/consumo.mjs';
+import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from './lib/modos.mjs';
+import { freshCommandRegistry, runCommand, commandRegistrySummary } from './lib/comandos.mjs';
+import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -39,10 +42,12 @@ const freshState = () => {
   // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
   s.history = seedHistory(s, Date.now());
   s.energy = seedEnergy();
+  s.operationMode = freshMode();
   return s;
 };
 let state = freshState();
 let scheduleSeq = 3;
+let commandRegistry = freshCommandRegistry();
 
 
 // Agenda inteligente (rodada 2 do Codex): a central decide se a rega programada acontece.
@@ -67,6 +72,8 @@ const TARIFF_RULES = { blocks: [{ start: '21:30', end: '06:00' }] };
 const insideTariffAt = (at) => energySplit(TARIFF_RULES, at, at + 1).insideMs === 1;
 function agendaDecision() {
   const reasons = [];
+  const modeReason = modeAgendaReason(state.operationMode);
+  if (modeReason) reasons.push(modeReason);
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
   // Fusão rodada 4 (regras.mjs validado 28/28): veto de solo só com as
   // duas profundidades (15/40 cm) úmidas e leitura fresca; leitura
@@ -85,7 +92,8 @@ function agendaDecision() {
     tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
     rules: ['pular com chuva ≥8 mm/24h', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
-      'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)'] };
+      'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)',
+      'modo chuva/férias suspende a irrigação; pausa geral bloqueia as duas bombas'] };
 }
 
 function logEvent(type, message, source = 'sistema') {
@@ -94,9 +102,38 @@ function logEvent(type, message, source = 'sistema') {
 }
 
 // ---------- Regras de segurança (espelham o firmware real) ----------
+// Modo vencido volta ao normal uma vez, com registro.
+function applyModeExpiry() {
+  const eff = effectiveMode(state.operationMode);
+  if (eff.expired) {
+    state.operationMode = freshMode();
+    logEvent('modo', `${MODES[eff.expiredFrom].label} venceu — operação voltou ao normal`);
+  }
+}
+// Troca de modo: ativar pausa desliga as duas; chuva/férias desligam a
+// irrigação (desligar é o lado seguro; religar exige voltar ao normal).
+function setMode(body) {
+  const { modeState, error } = parseModeRequest(body);
+  if (error) return { error, status: 400 };
+  state.operationMode = modeState;
+  const blocks = MODES[modeState.mode].blocks;
+  for (const id of blocks) if (state.pumps[id].on) setPump(id, false, 'modo');
+  const untilTxt = modeState.until ? ` até ${modeState.until}` : '';
+  logEvent('modo', `${MODES[modeState.mode].label} ativado${untilTxt}`, modeState.source);
+  return { ok: true, mode: modeSummary(state.operationMode) };
+}
+
 function setPump(id, on, source = 'api', durationMin = null) {
   const pump = state.pumps[id];
   if (!pump) return { error: 'bomba não encontrada', status: 404 };
+  applyModeExpiry();
+  if (on) {
+    const blockedBy = modeBlocks(state.operationMode, id);
+    if (blockedBy) {
+      logEvent('bloqueio', `${pump.label} bloqueada: ${MODES[blockedBy.mode].label.toLowerCase()} ativo`, source);
+      return { error: `${MODES[blockedBy.mode].label} ativo: volte ao modo normal para ligar`, status: 409 };
+    }
+  }
   if (on && id === 'irrigation' && state.tank.levelPercent <= pump.blockBelowPercent) {
     logEvent('bloqueio', `Irrigação bloqueada: nível do reservatório em ${state.tank.levelPercent.toFixed(0)}% (mínimo ${pump.blockBelowPercent}%)`, source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
@@ -122,6 +159,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
 
 // Simulação acelerada: 1s real ≈ 1min de operação, para ver o nível mexer.
 setInterval(() => {
+  applyModeExpiry();
   state.device.uptimeSec += 1;
   // 1 tick = 1 min simulado de operação: contabiliza energia das bombas
   // ligadas, classificado pela janela tarifária vigente.
@@ -189,16 +227,48 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
+  if (route === '/api/backup' && req.method === 'GET') return send(res, 200, exportBackup(state));
+  if (route === '/api/backup/events.csv' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-eventos.csv"' });
+    return res.end(eventsCsv(state.events));
+  }
+  if (route === '/api/backup/import' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'backup/import', body, () => {
+      const { config, error } = parseBackup(body);
+      if (error) return { status: 400, body: { error } };
+      const { irrigationWithoutValve } = applyBackup(state, config);
+      if (irrigationWithoutValve) setPump('irrigation', false, 'segurança');
+      for (const sc of state.schedules) {
+        const n = Number(sc.id.replace('sch-', ''));
+        if (Number.isFinite(n) && n >= scheduleSeq) scheduleSeq = n + 1;
+      }
+      logEvent('backup', `Backup importado: ${config.zones.length} zonas, ${config.schedules.length} programações`, body.source || 'api');
+      return { body: { ok: true, zones: state.zones, schedules: state.schedules } };
+    });
+    return send(res, r.status, r.body);
+  }
+  if (route === '/api/mode' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'mode', body, () => {
+      const result = setMode(body);
+      return result.error ? { status: result.status, body: result } : { body: result };
+    });
+    return send(res, r.status, r.body);
+  }
 
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);
   if (pumpMatch && req.method === 'POST') {
     const body = await readBody(req);
     if (typeof body.on !== 'boolean') return send(res, 400, { error: 'envie { "on": true } ou { "on": false }' });
-    if (body.mode) state.pumps[pumpMatch[1]].mode = body.mode;
-    const result = setPump(pumpMatch[1], body.on, body.source || 'api', body.durationMin || null);
-    return result.error ? send(res, result.status, result) : send(res, 200, { ok: true, pump: state.pumps[pumpMatch[1]] });
+    const r = runCommand(commandRegistry, `pumps/${pumpMatch[1]}`, body, () => {
+      if (body.mode) state.pumps[pumpMatch[1]].mode = body.mode;
+      const result = setPump(pumpMatch[1], body.on, body.source || 'api', body.durationMin || null);
+      return result.error ? { status: result.status, body: result } : { body: { ok: true, pump: state.pumps[pumpMatch[1]] } };
+    });
+    return send(res, r.status, r.body);
   }
 
   const zoneMatch = route.match(/^\/api\/zones\/([\w-]+)$/);
@@ -206,19 +276,25 @@ const server = http.createServer(async (req, res) => {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
     if (!zone) return send(res, 404, { error: 'zona não encontrada' });
     const body = await readBody(req);
-    zone.valveOn = Boolean(body.on);
-    if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
-    logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
-    return send(res, 200, { ok: true, zone });
+    const r = runCommand(commandRegistry, `zones/${zone.id}`, body, () => {
+      zone.valveOn = Boolean(body.on);
+      if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
+      logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
+      return { body: { ok: true, zone } };
+    });
+    return send(res, r.status, r.body);
   }
 
   if (route === '/api/schedules' && req.method === 'GET') return send(res, 200, { schedules: state.schedules });
   if (route === '/api/schedules' && req.method === 'POST') {
     const body = await readBody(req);
-    const schedule = { id: `sch-${scheduleSeq++}`, target: 'irrigation', zoneId: body.zoneId || 'zona-1', time: body.time || '06:00', durationMin: body.durationMin || 20, days: body.days || ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: body.skipIfSoilAbovePercent ?? 55 };
-    state.schedules.push(schedule);
-    logEvent('agenda', `Programação criada: ${schedule.zoneId} às ${schedule.time} por ${schedule.durationMin} min`);
-    return send(res, 201, { ok: true, schedule });
+    const r = runCommand(commandRegistry, 'schedules', body, () => {
+      const schedule = { id: `sch-${scheduleSeq++}`, target: 'irrigation', zoneId: body.zoneId || 'zona-1', time: body.time || '06:00', durationMin: body.durationMin || 20, days: body.days || ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: body.skipIfSoilAbovePercent ?? 55 };
+      state.schedules.push(schedule);
+      logEvent('agenda', `Programação criada: ${schedule.zoneId} às ${schedule.time} por ${schedule.durationMin} min`);
+      return { status: 201, body: { ok: true, schedule } };
+    });
+    return send(res, r.status, r.body);
   }
   const scheduleMatch = route.match(/^\/api\/schedules\/([\w-]+)$/);
   if (scheduleMatch && req.method === 'PATCH') {
@@ -234,11 +310,12 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/api/simulator/reset' && req.method === 'POST') {
     state = freshState();
+    commandRegistry = freshCommandRegistry();
     logEvent('sistema', 'Simulador reiniciado');
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'POST /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'POST /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

@@ -65,6 +65,30 @@ try {
   assert.ok(st.energy.pumps.well.costTodayBrl.min <= st.energy.pumps.well.costTodayBrl.max, 'custo como faixa');
   assert.equal(st.energy.provisional, true, 'premissas declaradas provisórias');
 
+  // 9. Modos: chuva suspende irrigação (poço livre), pausa bloqueia as duas
+  await post('/api/zones/zona-1', { on: true, source: 'teste' });
+  r = await post('/api/mode', { mode: 'chuva', durationHours: 24, source: 'teste' });
+  assert.equal(r.status, 200);
+  assert.equal((await status()).mode.mode, 'chuva');
+  assert.equal((await status()).agenda.wouldIrrigate, false, 'agenda segura no modo chuva');
+  assert.ok((await status()).alerts.some((a) => a.id === 'modo-chuva'), 'modo vira alerta info');
+  r = await post('/api/pumps/irrigation', { on: true, source: 'teste' });
+  assert.equal(r.status, 409, 'chuva bloqueia irrigação mesmo com válvula aberta');
+  r = await post('/api/pumps/well', { on: true, source: 'teste' });
+  assert.equal(r.status, 200, 'chuva não bloqueia o poço');
+  r = await post('/api/mode', { mode: 'pausa', source: 'teste' });
+  assert.equal(r.status, 200);
+  assert.equal((await status()).pumps.well.on, false, 'pausa geral desliga o poço ligado');
+  r = await post('/api/pumps/well', { on: true, source: 'teste' });
+  assert.equal(r.status, 409, 'pausa geral bloqueia o poço');
+  r = await post('/api/mode', { mode: 'turbo', source: 'teste' });
+  assert.equal(r.status, 400, 'modo inválido é 400');
+  r = await post('/api/mode', { mode: 'normal', source: 'teste' });
+  assert.equal(r.status, 200);
+  r = await post('/api/pumps/irrigation', { on: true, durationMin: 1, source: 'teste' });
+  assert.equal(r.status, 200, 'voltando ao normal, irrigação liga de novo');
+  await post('/api/pumps/irrigation', { on: false, source: 'teste' });
+
   console.log('✅ Todos os testes passaram');
 } finally {
   server.kill();

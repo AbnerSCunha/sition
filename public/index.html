@@ -213,6 +213,16 @@
 
     <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
 
+    <section class="card"><h2>⏸️ Modo de operação</h2>
+      <div class="advice" id="modeBox" role="status" aria-live="polite" style="margin-top:0">Modo normal — operação completa.</div>
+      <div class="chips">
+        <button class="chip" data-key="mode-normal" onclick="setMode('normal')">✅ Normal</button>
+        <button class="chip" data-key="mode-chuva" onclick="setMode('chuva', 24)">🌧️ Chuva · 24h</button>
+        <button class="chip" data-key="mode-ferias" onclick="setMode('ferias')">🏖️ Férias</button>
+        <button class="chip" data-key="mode-pausa" onclick="setMode('pausa')">🛑 Pausa geral</button>
+      </div>
+      <div class="hist-stats"><span>Chuva/férias suspendem só a irrigação — o poço segue enchendo o reservatório. Pausa geral desliga e bloqueia as duas bombas.</span></div></section>
+
     <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
 
     <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
@@ -239,6 +249,15 @@
       <div id="historyChart"><div class="event">Carregando histórico…</div></div>
       <div class="hist-stats" id="historyStats"></div></section>
 
+    <section class="card"><h2>💾 Backup e exportação</h2>
+      <div class="chips">
+        <button class="chip" data-key="backup-json" onclick="downloadBackup()">⬇️ Backup JSON</button>
+        <button class="chip" data-key="backup-csv" onclick="location.href='/api/backup/events.csv'">⬇️ Eventos CSV</button>
+        <button class="chip" data-key="backup-import" onclick="document.getElementById('backupFile').click()">⬆️ Importar backup</button>
+      </div>
+      <input type="file" id="backupFile" accept="application/json,.json" hidden onchange="importBackup(this)">
+      <div class="advice" id="backupBox" role="status" aria-live="polite">Guarda zonas, programações e limites. Importar nunca liga bomba: só restaura a configuração validada.</div></section>
+
     <section class="card full"><h2>📜 Últimos acontecimentos</h2>
       <div id="events"><div class="event">Nenhum acionamento ainda nesta sessão.</div></div></section>
   </div>
@@ -257,17 +276,41 @@ const ICONS = {
 };
 
 async function api(path, opts){ const r = await fetch(path, opts); return r.json().catch(() => ({})); }
+// Cada comando leva commandId único + validade de 2 min: repetir o pedido
+// (rede rural) não executa duas vezes, e comando atrasado não liga bomba.
+function cmd(body){ const id = (crypto.randomUUID ? crypto.randomUUID()
+  : 'cmd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+  return JSON.stringify({...body, commandId: id, expiresInSec: 120}); }
 async function togglePump(id, on){
   await api('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({on, source:'site'})}); refresh(); }
+    body: cmd({on, source:'site'})}); refresh(); }
 async function timed(id, min){
   if (id === 'irrigation') await api('/api/zones/zona-1', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({on:true, source:'site'})});
+    headers:{'Content-Type':'application/json'}, body: cmd({on:true, source:'site'})});
   await api('/api/pumps/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({on:true, durationMin:min, source:'site'})}); refresh(); }
+    body: cmd({on:true, durationMin:min, source:'site'})}); refresh(); }
+async function setMode(mode, durationHours){
+  await api('/api/mode', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({mode, durationHours, source:'site'})}); refresh(); }
+async function downloadBackup(){
+  const b = await api('/api/backup');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(b, null, 2)], {type:'application/json'}));
+  a.download = 'sition-backup.json'; a.click(); URL.revokeObjectURL(a.href); }
+async function importBackup(input){
+  const file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  let backup; try { backup = JSON.parse(await file.text()); }
+  catch { $('backupBox').textContent = 'Arquivo inválido: não é um JSON de backup do Sition.'; return; }
+  const r = await api('/api/backup/import', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({backup, source:'site'})});
+  $('backupBox').textContent = r.ok
+    ? 'Backup importado: ' + r.zones.length + ' zonas, ' + r.schedules.length + ' programações. Nenhuma bomba foi ligada.'
+    : 'Importação recusada: ' + (r.error || 'erro desconhecido');
+  refresh(); }
 async function toggleZone(id, on){
   await api('/api/zones/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({on, source:'site'})}); refresh(); }
+    body: cmd({on, source:'site'})}); refresh(); }
 function pumpRow(id, p, emoji){
   const status = p.on ? 'Ligada' + (p.remainingMin ? ' · desliga em ' + p.remainingMin + ' min' : '')
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
@@ -383,6 +426,14 @@ async function refresh(){
       ? '✅ Agenda inteligente: condições ok para a próxima rega programada.'
       : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt
       + (s.agenda.alerts && s.agenda.alerts.length ? ' ⚠️ ' + s.agenda.alerts.join(' ') : '');
+  }
+  if (s.mode){
+    const untilTxt = s.mode.until ? ' até ' + new Date(s.mode.until).toLocaleString('pt-BR',
+      {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '';
+    $('modeBox').textContent = s.mode.mode === 'normal'
+      ? '✅ Modo normal — operação completa.'
+      : '⏸️ ' + s.mode.label + ' ativo' + untilTxt + ' — '
+        + (s.mode.blocks.includes('well') ? 'nenhuma bomba liga.' : 'irrigação suspensa, poço segue enchendo.');
   }
   const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
   $('alerts').innerHTML = (s.alerts && s.alerts.length)

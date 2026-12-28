@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs && node test-regras.mjs && node test-alertas.mjs && node test-historico.mjs && node test-consumo.mjs"
+    "test": "node test.mjs && node test-regras.mjs && node test-alertas.mjs && node test-historico.mjs && node test-consumo.mjs && node test-modos.mjs && node test-comandos.mjs && node test-backup.mjs"
   },
   "type": "module",
   "version": "0.1.0"
