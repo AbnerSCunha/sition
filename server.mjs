@@ -10,6 +10,7 @@ import { seedEnergy, recordEnergy, estimateEnergy } from './lib/consumo.mjs';
 import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from './lib/modos.mjs';
 import { freshCommandRegistry, runCommand, commandRegistrySummary } from './lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.mjs';
+import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zonas.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -30,8 +31,8 @@ const freshState = () => {
     irrigation: { label: 'Bomba de irrigação',      on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60,  blockBelowPercent: 15 , remainingMin: null, manualHold: false, lockout: false },
   },
   zones: [
-    { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
-    { id: 'zona-2', label: 'Zona 2 — Frutíferas', valveOn: false },
+    { id: 'zona-1', label: 'Zona 1 — Horta', crop: 'Horta', flowLpm: 8, soilTargetPercent: 55, valveOn: false },
+    { id: 'zona-2', label: 'Zona 2 — Frutíferas', crop: 'Frutíferas', flowLpm: 10, soilTargetPercent: 55, valveOn: false },
   ],
   schedules: [
     { id: 'sch-1', target: 'irrigation', zoneId: 'zona-1', time: '06:00', durationMin: 20, days: ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: 55 },
@@ -169,8 +170,8 @@ setInterval(() => {
   if (pumps.irrigation.on) {
     tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
     state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15); state.soil.layers.forEach((l,i)=>l.percent=Math.min(85,l.percent+(i?0.08:0.15)));
-    state.flow.litersPerMinute = 18;
-    state.flow.totalLitersToday += 18;
+    state.flow.litersPerMinute = openZonesFlowLpm(state.zones);
+    state.flow.totalLitersToday += state.flow.litersPerMinute;
   } else {
     state.flow.litersPerMinute = 0;
     state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01)));
@@ -271,6 +272,18 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
 
+  if (route === '/api/zones' && req.method === 'GET') return send(res, 200, { zones: state.zones });
+  if (route === '/api/zones' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'zones/create', body, () => {
+      const result = createZone(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('zona', `Zona criada: ${result.zone.label} (válvula fechada)`, body.source || 'api');
+      return { status: 201, body: { ok: true, zone: result.zone } };
+    });
+    return send(res, r.status, r.body);
+  }
+
   const zoneMatch = route.match(/^\/api\/zones\/([\w-]+)$/);
   if (zoneMatch && req.method === 'POST') {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
@@ -281,6 +294,28 @@ const server = http.createServer(async (req, res) => {
       if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
       logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
       return { body: { ok: true, zone } };
+    });
+    return send(res, r.status, r.body);
+  }
+
+  if (zoneMatch && req.method === 'PATCH') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/edit`, body, () => {
+      const result = updateZone(state, zoneMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('zona', `Zona editada: ${result.zone.label}`, body.source || 'api');
+      return { body: { ok: true, zone: result.zone } };
+    });
+    return send(res, r.status, r.body);
+  }
+  if (zoneMatch && req.method === 'DELETE') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/delete`, body, () => {
+      const result = deleteZone(state, zoneMatch[1]);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      if (result.irrigationWithoutValve) setPump('irrigation', false, 'segurança');
+      logEvent('zona', `Zona excluída: ${result.zone.label}`, body.source || 'api');
+      return { body: { ok: true, zone: result.zone } };
     });
     return send(res, r.status, r.body);
   }
@@ -315,7 +350,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'POST /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

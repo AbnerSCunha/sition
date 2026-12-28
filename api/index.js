@@ -5,6 +5,7 @@ import { seedEnergy, recordEnergy, estimateEnergy } from '../lib/consumo.mjs';
 import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from '../lib/modos.mjs';
 import { freshCommandRegistry, runCommand, commandRegistrySummary } from '../lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup.mjs';
+import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zonas.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -24,8 +25,8 @@ function freshState() {
       irrigation: { label: 'Bomba de irrigação', on: false, mode: 'auto', runtimeSec: 0, maxRuntimeMin: 60, remainingMin: null, manualHold: false, lockout: false },
     },
     zones: [
-      { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: false },
-      { id: 'zona-2', label: 'Zona 2 — Frutíferas', valveOn: false },
+      { id: 'zona-1', label: 'Zona 1 — Horta', crop: 'Horta', flowLpm: 8, soilTargetPercent: 55, valveOn: false },
+      { id: 'zona-2', label: 'Zona 2 — Frutíferas', crop: 'Frutíferas', flowLpm: 10, soilTargetPercent: 55, valveOn: false },
     ],
     schedules: [
       { id: 'sch-1', target: 'irrigation', zoneId: 'zona-1', time: '06:00', durationMin: 20, days: ['seg', 'qua', 'sex'], enabled: true },
@@ -163,8 +164,8 @@ function advance() {
     if (pumps.irrigation.on) {
       tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
       state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15); state.soil.layers.forEach((l,i)=>l.percent=Math.min(85,l.percent+(i?0.08:0.15)));
-      state.flow.litersPerMinute = 18;
-      state.flow.totalLitersToday += 18;
+      state.flow.litersPerMinute = openZonesFlowLpm(state.zones);
+      state.flow.totalLitersToday += state.flow.litersPerMinute;
     } else {
       state.flow.litersPerMinute = 0;
       state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01)));
@@ -237,6 +238,17 @@ export default function handler(req, res) {
     });
     return res.status(r.status).json(r.body);
   }
+  if (path === 'zones' && req.method === 'GET') return res.json({ zones: state.zones });
+  if (path === 'zones' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'zones/create', body, () => {
+      const result = createZone(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('zona', `Zona criada: ${result.zone.label} (válvula fechada)`, body.source || 'api');
+      return { status: 201, body: { ok: true, zone: result.zone } };
+    });
+    return res.status(r.status).json(r.body);
+  }
   const zoneMatch = path.match(/^zones\/([\w-]+)$/);
   if (zoneMatch && req.method === 'POST') {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
@@ -246,6 +258,27 @@ export default function handler(req, res) {
       if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
       logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, req.body?.source || 'api');
       return { body: { ok: true, zone } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (zoneMatch && req.method === 'PATCH') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/edit`, body, () => {
+      const result = updateZone(state, zoneMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('zona', `Zona editada: ${result.zone.label}`, body.source || 'api');
+      return { body: { ok: true, zone: result.zone } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (zoneMatch && req.method === 'DELETE') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/delete`, body, () => {
+      const result = deleteZone(state, zoneMatch[1]);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      if (result.irrigationWithoutValve) setPump('irrigation', false, 'segurança');
+      logEvent('zona', `Zona excluída: ${result.zone.label}`, body.source || 'api');
+      return { body: { ok: true, zone: result.zone } };
     });
     return res.status(r.status).json(r.body);
   }

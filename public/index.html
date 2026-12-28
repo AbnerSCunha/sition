@@ -154,6 +154,15 @@
   @media (prefers-reduced-motion: reduce){
     *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
   @media (forced-colors: active){.card,.gicon,.switch,.chip{border:1px solid CanvasText}}
+  /* cadastro de zonas */
+  .zone-edit{margin:-4px 0 12px;padding:12px;border:1px solid rgba(255,255,255,.12);
+    border-radius:16px;background:rgba(255,255,255,.05)}
+  .zone-edit summary{cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)}
+  .zone-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .zone-form label{font-size:12px;font-weight:700;color:var(--muted);display:block}
+  .zone-form input{width:100%;margin-top:4px;padding:9px 11px;border-radius:11px;font:inherit;font-size:14px;
+    color:var(--text);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);box-sizing:border-box}
+  .zone-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .shadow3d{position:absolute;left:14px;right:14px;bottom:-7px;height:15px;border-radius:50%;
     background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 70%);filter:blur(3px)}
 </style>
@@ -209,7 +218,9 @@
         <div class="stat"><b id="zonesOn">0</b><small>setores abertos</small></div>
       </div></section>
 
-    <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div></section>
+    <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div>
+      <div class="chips"><button class="chip" data-key="zone-new" onclick="newZone()">➕ Nova zona</button></div>
+      <div class="advice" id="zoneBox" role="status" aria-live="polite" style="margin-top:12px">Cadastro de cada setor: nome, cultura, vazão estimada e umidade alvo. Editar nunca abre válvula nem liga bomba.</div></section>
 
     <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
 
@@ -311,6 +322,32 @@ async function importBackup(input){
 async function toggleZone(id, on){
   await api('/api/zones/' + id, {method:'POST', headers:{'Content-Type':'application/json'},
     body: cmd({on, source:'site'})}); refresh(); }
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let zonesEditing = false, zonesSig = '';
+function zoneFormValues(id){
+  const g = k => document.querySelector(`[data-zone-field="${id}:${k}"]`)?.value;
+  return {label: g('label'), crop: g('crop'), flowLpm: Number(g('flowLpm')),
+    soilTargetPercent: Number(g('soilTargetPercent')), source:'site'}; }
+async function saveZone(id){
+  const r = await api('/api/zones/' + id, {method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: cmd(zoneFormValues(id))});
+  $('zoneBox').textContent = r.ok ? 'Zona salva: ' + r.zone.label + '.' : 'Não salvou: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ zonesEditing = false; zonesSig = ''; }
+  refresh(); }
+async function deleteZoneUi(id, label){
+  if (!confirm('Excluir a zona "' + label + '"?')) return;
+  const r = await api('/api/zones/' + id, {method:'DELETE', headers:{'Content-Type':'application/json'},
+    body: cmd({source:'site'})});
+  $('zoneBox').textContent = r.ok ? 'Zona excluída: ' + label + '.' : 'Não excluiu: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ zonesEditing = false; zonesSig = ''; }
+  refresh(); }
+async function newZone(){
+  const r = await api('/api/zones', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({label:'Nova zona', crop:'', flowLpm:9, soilTargetPercent:55, source:'site'})});
+  $('zoneBox').textContent = r.ok ? 'Zona criada (válvula fechada). Abra "Editar cadastro" para ajustar nome, cultura e vazão.'
+    : 'Não criou: ' + (r.error || 'erro desconhecido');
+  if (r.ok) zonesSig = '';
+  refresh(); }
 function pumpRow(id, p, emoji){
   const status = p.on ? 'Ligada' + (p.remainingMin ? ' · desliga em ' + p.remainingMin + ' min' : '')
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
@@ -412,12 +449,30 @@ async function refresh(){
   $('flow').textContent = s.flow.litersPerMinute;
   $('today').textContent = s.flow.totalLitersToday.toLocaleString('pt-BR') + ' L';
   $('zonesOn').textContent = s.zones.filter(z => z.valveOn).length;
-  $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
-    <div class="gicon">${z.valveOn ? ICONS.zoneOn : ICONS.zoneOff}</div>
-    <div><b>${z.label}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}</small></div>
-    <button class="switch ${z.valveOn ? 'on' : ''}" role="switch" aria-checked="${z.valveOn}" data-key="zone-${z.id}"
-      aria-label="Válvula ${z.label}: ${z.valveOn ? 'aberta' : 'fechada'}"
-      onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>`).join('');
+  const zSig = JSON.stringify(s.zones);
+  if (!zonesEditing && zSig !== zonesSig){
+    zonesSig = zSig;
+    $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
+      <div class="gicon">${z.valveOn ? ICONS.zoneOn : ICONS.zoneOff}</div>
+      <div><b>${esc(z.label)}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}`
+      + `${z.crop ? ' · ' + esc(z.crop) : ''} · ${z.flowLpm} L/min · alvo ${z.soilTargetPercent}%</small></div>
+      <button class="switch ${z.valveOn ? 'on' : ''}" role="switch" aria-checked="${z.valveOn}" data-key="zone-${z.id}"
+        aria-label="Válvula ${esc(z.label)}: ${z.valveOn ? 'aberta' : 'fechada'}"
+        onclick="toggleZone('${z.id}', ${!z.valveOn})"></button></div>
+      <details class="zone-edit" ontoggle="zonesEditing = this.open || [...document.querySelectorAll('.zone-edit')].some(d => d.open)">
+        <summary>✏️ Editar cadastro — ${esc(z.label)}</summary>
+        <div class="zone-form">
+          <label>Nome<input data-zone-field="${z.id}:label" value="${esc(z.label)}" maxlength="80"></label>
+          <label>Cultura<input data-zone-field="${z.id}:crop" value="${esc(z.crop)}" maxlength="60" placeholder="ex.: Laranja"></label>
+          <label>Vazão estimada (L/min)<input data-zone-field="${z.id}:flowLpm" type="number" min="0.1" max="200" step="0.1" value="${z.flowLpm}"></label>
+          <label>Umidade alvo (%)<input data-zone-field="${z.id}:soilTargetPercent" type="number" min="10" max="90" step="1" value="${z.soilTargetPercent}"></label>
+        </div>
+        <div class="zone-actions">
+          <button class="chip" onclick="saveZone('${z.id}')">💾 Salvar zona</button>
+          <button class="chip" onclick="deleteZoneUi('${z.id}', '${esc(z.label).replaceAll("'", "\\'")}')">🗑️ Excluir zona</button>
+        </div>
+      </details>`).join('');
+  }
   if (s.agenda){
     const nx = s.agenda.nextEvaluation;
     const nxTxt = nx ? ' Próxima avaliação: ' + new Date(nx.at).toLocaleString('pt-BR',

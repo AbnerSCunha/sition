@@ -6,8 +6,8 @@ const state = () => ({
   soil: { limitPercent: 55 },
   pumps: { well: { on: true }, irrigation: { on: true } },
   zones: [
-    { id: 'zona-1', label: 'Zona 1 — Horta', valveOn: true },
-    { id: 'zona-2', label: 'Zona 2 — Frutíferas', valveOn: false },
+    { id: 'zona-1', label: 'Zona 1 — Horta', crop: 'Horta', flowLpm: 8, soilTargetPercent: 55, valveOn: true },
+    { id: 'zona-2', label: 'Zona 2 — Frutíferas', crop: 'Frutíferas', flowLpm: 10, soilTargetPercent: 60, valveOn: false },
   ],
   schedules: [
     { id: 'sch-1', target: 'irrigation', zoneId: 'zona-1', time: '06:00', durationMin: 20, days: ['seg', 'qua'], enabled: true, skipIfSoilAbovePercent: 55 },
@@ -20,8 +20,8 @@ const b = exportBackup(state(), Date.parse('2026-12-28T12:00:00Z'));
 assert.equal(b.app, 'sition');
 assert.equal(b.version, 1);
 assert.deepEqual(b.config.zones, [
-  { id: 'zona-1', label: 'Zona 1 — Horta' },
-  { id: 'zona-2', label: 'Zona 2 — Frutíferas' },
+  { id: 'zona-1', label: 'Zona 1 — Horta', crop: 'Horta', flowLpm: 8, soilTargetPercent: 55 },
+  { id: 'zona-2', label: 'Zona 2 — Frutíferas', crop: 'Frutíferas', flowLpm: 10, soilTargetPercent: 60 },
 ]);
 assert.equal(b.config.schedules[0].durationMin, 20);
 assert.ok(!JSON.stringify(b).includes('valveOn'), 'backup não carrega válvula aberta');
@@ -36,6 +36,13 @@ assert.ok(csv.includes('"Bomba ""x""; ligada"'));
 const ok = parseBackup({ backup: b });
 assert.ok(ok.config, ok.error);
 assert.equal(ok.config.soil.limitPercent, 55);
+const legado = JSON.parse(JSON.stringify(b));
+legado.config.zones = legado.config.zones.map(({ id, label }) => ({ id, label }));
+const okLegado = parseBackup(legado);
+assert.equal(okLegado.config.zones[0].flowLpm, 9, 'backup antigo ganha vazão padrão');
+const vazaoRuim = JSON.parse(JSON.stringify(b));
+vazaoRuim.config.zones[0].flowLpm = 999;
+assert.ok(parseBackup(vazaoRuim).error.includes('vazão'));
 
 // Rejeições: arquivo errado, versão, zona fantasma, duração acima do teto,
 // horário/dia inválidos, limites fora da faixa.
