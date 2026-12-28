@@ -312,6 +312,15 @@
       </div>
       <div class="hist-stats"><span>O detector confirma após 2 min de condição mantida (pico isolado não dispara). Rompimento ou irrigação sem fluxo desligam a bomba com lockout; vazamento com bombas desligadas estima o volume perdido. Botões são treino no simulador.</span></div></section>
 
+    <section class="card"><h2>🔌 Contatores e proteções</h2>
+      <div class="advice" id="contactorBox" role="status" aria-live="polite" style="margin-top:0">Comando e feedback dos contatores conferem.</div>
+      <div class="chips">
+        <button class="chip" data-key="contactor-sim-colado" onclick="setContactorSim('well','colado')">⚡ Simular contato colado · poço</button>
+        <button class="chip" data-key="contactor-sim-termico" onclick="setContactorSim('irrigation','termico')">🌡️ Simular térmico desarmado · irrigação</button>
+        <button class="chip" data-key="contactor-sim-clear" onclick="setContactorSim(null,null)">✅ Encerrar simulação</button>
+      </div>
+      <div class="hist-stats"><span>O contato auxiliar do contator confirma se a bomba fechou de verdade. Contato colado não desliga pelo comando (abrir o disjuntor); térmico/DR desarmado bloqueia religar até conferir a causa e rearmar no quadro. Botões são treino no simulador.</span></div></section>
+
     <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
 
     <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
@@ -334,6 +343,8 @@
         <span>Sensor de nível travado bloqueia as bombas</span>
         <span>Sem energia, nenhum comando liga bomba</span>
         <span>Rompimento/sem fluxo desliga a irrigação</span>
+        <span>Feedback do contator confere o comando</span>
+        <span>Térmico/DR desarmado bloqueia religar</span>
       </div></section>
 
     <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
@@ -424,6 +435,10 @@ async function setScenario(scenario){
 async function setFlowSim(lpm){
   const body = lpm == null ? {clear:true, source:'site'} : {litersPerMinute:lpm, source:'site'};
   await api('/api/simulator/flow', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd(body)}); refresh(); }
+async function setContactorSim(pump, fault){
+  const body = pump == null ? {clear:true, source:'site'} : {pump, fault, source:'site'};
+  await api('/api/simulator/contactor', {method:'POST', headers:{'Content-Type':'application/json'},
     body: cmd(body)}); refresh(); }
 async function downloadBackup(){
   const b = await api('/api/backup');
@@ -639,6 +654,13 @@ async function refresh(){
         + (lk.lastIncident ? ' Último incidente: ' + lk.lastIncident.condition + ' (perda estimada ' + lk.lastIncident.lostLitersEstimate + ' L).' : '')
       : (lk.confirmed ? '🚨 ' : '⚠️ Suspeita: ') + lk.message + ' — há ' + lk.sinceMin + ' min'
         + (lk.lostLitersEstimate > 0 ? ', perda estimada ' + lk.lostLitersEstimate + ' L' : '') + '.';
+  }
+  if (s.contactors){
+    const bad = Object.entries(s.contactors).filter(([,c]) => c.condition);
+    $('contactorBox').textContent = bad.length
+      ? bad.map(([id,c]) => '🚨 ' + ((s.pumps[id]||{}).label || id) + ': ' + c.message
+          + (c.sinceMin ? ' há ' + c.sinceMin + ' min' : '') + '.').join(' ')
+      : '✅ Comando e feedback dos contatores conferem — térmico e DR armados.';
   }
   const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
   $('alerts').innerHTML = (s.alerts && s.alerts.length)

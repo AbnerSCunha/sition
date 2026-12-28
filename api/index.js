@@ -10,6 +10,7 @@ import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/re
 import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from '../lib/cenarios.mjs';
 import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from '../lib/clima.mjs';
 import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from '../lib/vazamento.mjs';
+import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from '../lib/contator.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -46,6 +47,7 @@ function freshState() {
   s.scenarioState = freshScenario();
   s.weather = freshWeather();
   s.leakDetector = freshLeakDetector();
+  s.contactors = freshContactors();
   return s;
 }
 if (!state) state = freshState();
@@ -148,6 +150,13 @@ function setPump(id, on, source = 'api', durationMin = null) {
       return { error: blockedByScenario, status: 409 };
     }
   }
+  if (on) {
+    const contactorBlock = contactorStartBlock(state.contactors, id);
+    if (contactorBlock) {
+      logEvent('bloqueio', `${pump.label} bloqueada: ${contactorBlock}`, source);
+      return { error: contactorBlock, status: 409 };
+    }
+  }
   if (on && id === 'irrigation' && state.tank.levelPercent <= 15) {
     logEvent('bloqueio', 'Irrigação bloqueada: nível do reservatório abaixo de 15%', source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
@@ -200,6 +209,12 @@ function advance() {
     const leak = evaluateLeak(state.leakDetector, { flowLpm: state.flow.litersPerMinute, irrigationOn: pumps.irrigation.on, wellOn: pumps.well.on, expectedFlowLpm: openZonesFlowLpm(state.zones) }, 1);
     if (leak.newlyConfirmed) logEvent('vazamento', `${leak.message} (confirmado após ${state.leakDetector.sinceMin} min)`, 'segurança');
     if (leak.action === 'desligar-irrigacao' && pumps.irrigation.on) setPump('irrigation', false, 'segurança');
+    // Divergência comando × feedback do contator / térmico / DR (lib/contator.mjs).
+    for (const a of evaluateContactors(state.contactors, pumps, 1)) {
+      logEvent('contator', a.message, 'segurança');
+      if (a.action === 'desligar-e-lockout' && pumps[a.pumpId].on) setPump(a.pumpId, false, 'segurança');
+      else pumps[a.pumpId].lockout = true;
+    }
     if (!tick.freezeLevel) { tank.highFloat = tank.levelPercent >= 95; tank.lowFloat = tank.levelPercent <= 15; }
     for (const [id, pump] of Object.entries(pumps)) {
       if (!pump.on) continue;
@@ -223,7 +238,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -376,6 +391,20 @@ export default function handler(req, res) {
         ? 'Simulação de fluxo encerrada — sensor volta à leitura do estado'
         : `Fluxo simulado forçado em ${flowOverrideLpm} L/min (treino do detector)`, body.source || 'api');
       return { body: { ok: true, leak: leakSummary(state.leakDetector) } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (path === 'simulator/contactor' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'simulator/contactor', body, () => {
+      const parsed = parseContactorSimRequest(body);
+      if (parsed.error) return { status: 400, body: { error: parsed.error } };
+      if (parsed.clearAll) { state.contactors = freshContactors(); }
+      else state.contactors[parsed.pump].fault = parsed.fault;
+      logEvent('contator', parsed.clearAll || !parsed.fault
+        ? 'Simulação de falha de contator encerrada (manutenção feita)'
+        : `Falha simulada de contator/proteção: ${state.pumps[parsed.pump].label} — ${parsed.fault}`, body.source || 'api');
+      return { body: { ok: true, contactors: contactorSummary(state.contactors, state.pumps) } };
     });
     return res.status(r.status).json(r.body);
   }
