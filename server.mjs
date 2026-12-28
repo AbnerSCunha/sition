@@ -12,6 +12,7 @@ import { freshCommandRegistry, runCommand, commandRegistrySummary } from './lib/
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from './lib/relatorio.mjs';
+import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from './lib/cenarios.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const freshState = () => {
   const s = {
   device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58, uptimeSec: 0 },
-  tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
+  tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false, sensorStatus: 'ok' },
   soil: { moisturePercent: 38, limitPercent: 55, layers: [{ depthCm: 15, percent: 38 }, { depthCm: 40, percent: 44 }] },
   flow: { litersPerMinute: 0, totalLitersToday: 0 },
   pumps: {
@@ -46,6 +47,7 @@ const freshState = () => {
   s.energy = seedEnergy();
   s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
+  s.scenarioState = freshScenario();
   return s;
 };
 let state = freshState();
@@ -77,6 +79,8 @@ function agendaDecision() {
   const reasons = [];
   const modeReason = modeAgendaReason(state.operationMode);
   if (modeReason) reasons.push(modeReason);
+  const scenarioBlock = scenarioPumpBlock(state);
+  if (scenarioBlock) reasons.push(scenarioBlock);
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
   // Fusão rodada 4 (regras.mjs validado 28/28): veto de solo só com as
   // duas profundidades (15/40 cm) úmidas e leitura fresca; leitura
@@ -137,6 +141,13 @@ function setPump(id, on, source = 'api', durationMin = null) {
       return { error: `${MODES[blockedBy.mode].label} ativo: volte ao modo normal para ligar`, status: 409 };
     }
   }
+  if (on) {
+    const blockedByScenario = scenarioPumpBlock(state);
+    if (blockedByScenario) {
+      logEvent('bloqueio', `${pump.label} bloqueada: ${blockedByScenario}`, source);
+      return { error: blockedByScenario, status: 409 };
+    }
+  }
   if (on && id === 'irrigation' && state.tank.levelPercent <= pump.blockBelowPercent) {
     logEvent('bloqueio', `Irrigação bloqueada: nível do reservatório em ${state.tank.levelPercent.toFixed(0)}% (mínimo ${pump.blockBelowPercent}%)`, source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
@@ -163,24 +174,25 @@ function setPump(id, on, source = 'api', durationMin = null) {
 // Simulação acelerada: 1s real ≈ 1min de operação, para ver o nível mexer.
 setInterval(() => {
   applyModeExpiry();
+  const tick = scenarioTick(state);
+  if (tick.powerOutage) { recordSample(state.history, state, Date.now()); return; }
   state.device.uptimeSec += 1;
   // 1 tick = 1 min simulado de operação: contabiliza energia das bombas
   // ligadas, classificado pela janela tarifária vigente.
   recordEnergy(state.energy, state.pumps, 1, insideTariffAt(Date.now()));
   recordWater(state.waterWeek, state.zones, state.pumps.irrigation.on, 1, Date.now());
   const { tank, pumps } = state;
-  if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
+  if (pumps.well.on && !tick.freezeLevel) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
   if (pumps.irrigation.on) {
-    tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
+    if (!tick.freezeLevel) tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
     state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15); state.soil.layers.forEach((l,i)=>l.percent=Math.min(85,l.percent+(i?0.08:0.15)));
     state.flow.litersPerMinute = openZonesFlowLpm(state.zones);
     state.flow.totalLitersToday += state.flow.litersPerMinute;
   } else {
     state.flow.litersPerMinute = 0;
-    state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01)));
+    state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01 * tick.soilDryFactor); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01) * tick.soilDryFactor));
   }
-  tank.highFloat = tank.levelPercent >= 95;
-  tank.lowFloat = tank.levelPercent <= 15;
+  if (!tick.freezeLevel) { tank.highFloat = tank.levelPercent >= 95; tank.lowFloat = tank.levelPercent <= 15; }
 
   for (const [id, pump] of Object.entries(pumps)) {
     if (!pump.on) continue;
@@ -199,7 +211,7 @@ setInterval(() => {
   }
   if (pumps.well.on && tank.levelPercent >= pumps.well.autoStopAtPercent) setPump('well', false, 'boia');
   if (pumps.irrigation.on && tank.levelPercent <= pumps.irrigation.blockBelowPercent) setPump('irrigation', false, 'boia');
-  if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
+  if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && !scenarioPumpBlock(state) && tank.levelPercent <= pumps.well.autoStartBelowPercent) setPump('well', true, 'automático');
   recordSample(state.history, state, Date.now());
 }, 1000);
 
@@ -231,7 +243,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -351,6 +363,16 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
+  if (route === '/api/simulator/scenario' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'simulator/scenario', body, () => {
+      const result = applyScenario(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('cenario', result.message, body.source || 'api');
+      return { body: { ok: true, scenario: result.summary, message: result.message } };
+    });
+    return send(res, r.status, r.body);
+  }
   if (route === '/api/simulator/reset' && req.method === 'POST') {
     state = freshState();
     commandRegistry = freshCommandRegistry();
@@ -358,7 +380,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

@@ -7,6 +7,7 @@ import { freshCommandRegistry, runCommand, commandRegistrySummary } from '../lib
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/relatorio.mjs';
+import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from '../lib/cenarios.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -18,7 +19,7 @@ let commandRegistry = freshCommandRegistry();
 function freshState() {
   const s = {
     device: { id: 'esp32-central-01', online: true, firmware: '0.1.0-simulado', rssiDbm: -58 },
-    tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false },
+    tank: { levelPercent: 62, capacityLiters: 5000, highFloat: false, lowFloat: false, sensorStatus: 'ok' },
     soil: { moisturePercent: 38, limitPercent: 55, layers: [{ depthCm: 15, percent: 38 }, { depthCm: 40, percent: 44 }] },
     flow: { litersPerMinute: 0, totalLitersToday: 0 },
     pumps: {
@@ -40,6 +41,7 @@ function freshState() {
   s.energy = seedEnergy();
   s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
+  s.scenarioState = freshScenario();
   return s;
 }
 if (!state) state = freshState();
@@ -69,6 +71,8 @@ function agendaDecision() {
   const reasons = [];
   const modeReason = modeAgendaReason(state.operationMode);
   if (modeReason) reasons.push(modeReason);
+  const scenarioBlock = scenarioPumpBlock(state);
+  if (scenarioBlock) reasons.push(scenarioBlock);
   if (state.tank.levelPercent <= 15) reasons.push('reservatório ≤15%');
   // Fusão rodada 4 (regras.mjs validado 28/28): veto de solo só com as
   // duas profundidades (15/40 cm) úmidas e leitura fresca; leitura
@@ -128,6 +132,13 @@ function setPump(id, on, source = 'api', durationMin = null) {
       return { error: `${MODES[blockedBy.mode].label} ativo: volte ao modo normal para ligar`, status: 409 };
     }
   }
+  if (on) {
+    const blockedByScenario = scenarioPumpBlock(state);
+    if (blockedByScenario) {
+      logEvent('bloqueio', `${pump.label} bloqueada: ${blockedByScenario}`, source);
+      return { error: blockedByScenario, status: 409 };
+    }
+  }
   if (on && id === 'irrigation' && state.tank.levelPercent <= 15) {
     logEvent('bloqueio', 'Irrigação bloqueada: nível do reservatório abaixo de 15%', source);
     return { error: 'nível do reservatório abaixo do mínimo de segurança', status: 409 };
@@ -158,23 +169,24 @@ function advance() {
   const steps = Math.min(3600, Math.floor((now - lastTick) / 1000));
   if (steps <= 0) { recordSample(state.history, state, now); return; }
   lastTick = now;
+  const tick = scenarioTick(state);
+  if (tick.powerOutage) { recordSample(state.history, state, now); return; }
   for (let i = 0; i < steps; i++) {
     const { tank, pumps } = state;
     // 1 passo = 1 min simulado: contabiliza energia na janela tarifária atual.
     recordEnergy(state.energy, pumps, 1, insideTariffAt(now));
     recordWater(state.waterWeek, state.zones, pumps.irrigation.on, 1, now);
-    if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
+    if (pumps.well.on && !tick.freezeLevel) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
     if (pumps.irrigation.on) {
-      tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
+      if (!tick.freezeLevel) tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
       state.soil.moisturePercent = Math.min(85, state.soil.moisturePercent + 0.15); state.soil.layers.forEach((l,i)=>l.percent=Math.min(85,l.percent+(i?0.08:0.15)));
       state.flow.litersPerMinute = openZonesFlowLpm(state.zones);
       state.flow.totalLitersToday += state.flow.litersPerMinute;
     } else {
       state.flow.litersPerMinute = 0;
-      state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01)));
+      state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01 * tick.soilDryFactor); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01) * tick.soilDryFactor));
     }
-    tank.highFloat = tank.levelPercent >= 95;
-    tank.lowFloat = tank.levelPercent <= 15;
+    if (!tick.freezeLevel) { tank.highFloat = tank.levelPercent >= 95; tank.lowFloat = tank.levelPercent <= 15; }
     for (const [id, pump] of Object.entries(pumps)) {
       if (!pump.on) continue;
       pump.runtimeSec += 60;
@@ -183,7 +195,7 @@ function advance() {
     }
     if (pumps.well.on && tank.levelPercent >= 95) setPump('well', false, 'boia');
     if (pumps.irrigation.on && tank.levelPercent <= 15) setPump('irrigation', false, 'boia');
-    if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && tank.levelPercent <= 35) setPump('well', true, 'automático');
+    if (!pumps.well.on && pumps.well.mode === 'auto' && !pumps.well.manualHold && !pumps.well.lockout && !scenarioPumpBlock(state) && tank.levelPercent <= 35) setPump('well', true, 'automático');
   }
   recordSample(state.history, state, now);
 }
@@ -197,7 +209,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -312,6 +324,16 @@ export default function handler(req, res) {
   if (scheduleMatch && req.method === 'DELETE') {
     state.schedules = state.schedules.filter((s) => s.id !== scheduleMatch[1]);
     return res.json({ ok: true });
+  }
+  if (path === 'simulator/scenario' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'simulator/scenario', body, () => {
+      const result = applyScenario(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('cenario', result.message, body.source || 'api');
+      return { body: { ok: true, scenario: result.summary, message: result.message } };
+    });
+    return res.status(r.status).json(r.body);
   }
   if (path === 'simulator/reset' && req.method === 'POST') {
     state = freshState();
