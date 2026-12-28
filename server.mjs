@@ -14,6 +14,7 @@ import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zona
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from './lib/relatorio.mjs';
 import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from './lib/cenarios.mjs';
 import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from './lib/clima.mjs';
+import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from './lib/vazamento.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -50,6 +51,7 @@ const freshState = () => {
   s.operationMode = freshMode();
   s.scenarioState = freshScenario();
   s.weather = freshWeather();
+  s.leakDetector = freshLeakDetector();
   return s;
 };
 let state = freshState();
@@ -199,6 +201,11 @@ setInterval(() => {
     state.flow.litersPerMinute = 0;
     state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01 * tick.soilDryFactor); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01) * tick.soilDryFactor));
   }
+  // Detector de vazamento/falha de fluxo (persistência; lib/vazamento.mjs).
+  if (state.leakDetector.flowOverrideLpm != null) state.flow.litersPerMinute = state.leakDetector.flowOverrideLpm;
+  const leak = evaluateLeak(state.leakDetector, { flowLpm: state.flow.litersPerMinute, irrigationOn: pumps.irrigation.on, wellOn: pumps.well.on, expectedFlowLpm: openZonesFlowLpm(state.zones) }, 1);
+  if (leak.newlyConfirmed) logEvent('vazamento', `${leak.message} (confirmado após ${state.leakDetector.sinceMin} min)`, 'segurança');
+  if (leak.action === 'desligar-irrigacao' && pumps.irrigation.on) setPump('irrigation', false, 'segurança');
   if (!tick.freezeLevel) { tank.highFloat = tank.levelPercent >= 95; tank.lowFloat = tank.levelPercent <= 15; }
 
   for (const [id, pump] of Object.entries(pumps)) {
@@ -250,7 +257,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -397,6 +404,19 @@ const server = http.createServer(async (req, res) => {
     });
     return send(res, r.status, r.body);
   }
+  if (route === '/api/simulator/flow' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'simulator/flow', body, () => {
+      const { flowOverrideLpm, error } = parseFlowSimRequest(body);
+      if (error) return { status: 400, body: { error } };
+      state.leakDetector.flowOverrideLpm = flowOverrideLpm;
+      logEvent('vazamento', flowOverrideLpm == null
+        ? 'Simulação de fluxo encerrada — sensor volta à leitura do estado'
+        : `Fluxo simulado forçado em ${flowOverrideLpm} L/min (treino do detector)`, body.source || 'api');
+      return { body: { ok: true, leak: leakSummary(state.leakDetector) } };
+    });
+    return send(res, r.status, r.body);
+  }
   if (route === '/api/simulator/reset' && req.method === 'POST') {
     state = freshState();
     commandRegistry = freshCommandRegistry();
@@ -404,7 +424,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

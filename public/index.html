@@ -303,6 +303,15 @@
       </div>
       <div class="hist-stats"><span>Só treino no simulador: seca testa o poço automático; sensor travado e queda de energia bloqueiam ligar bomba. Encerrar restaura nível/solo/sinal sem religar bomba nem reabrir válvula.</span></div></section>
 
+    <section class="card"><h2>🩸 Detecção de vazamento</h2>
+      <div class="advice" id="leakBox" role="status" aria-live="polite" style="margin-top:0">Fluxo normal — nenhum vazamento ou falha de fluxo.</div>
+      <div class="chips">
+        <button class="chip" data-key="leak-sim-vazamento" onclick="setFlowSim(3)">💧 Simular vazamento · 3 L/min</button>
+        <button class="chip" data-key="leak-sim-rompimento" onclick="setFlowSim(30)">💥 Simular rompimento · 30 L/min</button>
+        <button class="chip" data-key="leak-sim-clear" onclick="setFlowSim(null)">✅ Encerrar simulação</button>
+      </div>
+      <div class="hist-stats"><span>O detector confirma após 2 min de condição mantida (pico isolado não dispara). Rompimento ou irrigação sem fluxo desligam a bomba com lockout; vazamento com bombas desligadas estima o volume perdido. Botões são treino no simulador.</span></div></section>
+
     <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
 
     <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
@@ -324,6 +333,7 @@
         <span>Tempo máximo por acionamento</span>
         <span>Sensor de nível travado bloqueia as bombas</span>
         <span>Sem energia, nenhum comando liga bomba</span>
+        <span>Rompimento/sem fluxo desliga a irrigação</span>
       </div></section>
 
     <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
@@ -411,6 +421,10 @@ async function setScenario(scenario){
     body: cmd({scenario, source:'site'})});
   if (r.message) $('scenarioBox').textContent = r.message;
   refresh(); }
+async function setFlowSim(lpm){
+  const body = lpm == null ? {clear:true, source:'site'} : {litersPerMinute:lpm, source:'site'};
+  await api('/api/simulator/flow', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd(body)}); refresh(); }
 async function downloadBackup(){
   const b = await api('/api/backup');
   const a = document.createElement('a');
@@ -617,6 +631,14 @@ async function refresh(){
     $('scenarioBox').textContent = s.scenario.active
       ? '🧪 Cenário ativo: ' + s.scenario.label + ' — ' + s.scenario.description
       : 'Nenhum cenário ativo — operação simulada normal.';
+  }
+  if (s.leak){
+    const lk = s.leak;
+    $('leakBox').textContent = lk.status === 'ok'
+      ? '✅ Fluxo normal — nenhum vazamento ou falha de fluxo.'
+        + (lk.lastIncident ? ' Último incidente: ' + lk.lastIncident.condition + ' (perda estimada ' + lk.lastIncident.lostLitersEstimate + ' L).' : '')
+      : (lk.confirmed ? '🚨 ' : '⚠️ Suspeita: ') + lk.message + ' — há ' + lk.sinceMin + ' min'
+        + (lk.lostLitersEstimate > 0 ? ', perda estimada ' + lk.lostLitersEstimate + ' L' : '') + '.';
   }
   const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
   $('alerts').innerHTML = (s.alerts && s.alerts.length)

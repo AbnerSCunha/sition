@@ -9,6 +9,7 @@ import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zon
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/relatorio.mjs';
 import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scenarioTick } from '../lib/cenarios.mjs';
 import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from '../lib/clima.mjs';
+import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from '../lib/vazamento.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -44,6 +45,7 @@ function freshState() {
   s.operationMode = freshMode();
   s.scenarioState = freshScenario();
   s.weather = freshWeather();
+  s.leakDetector = freshLeakDetector();
   return s;
 }
 if (!state) state = freshState();
@@ -193,6 +195,11 @@ function advance() {
       state.flow.litersPerMinute = 0;
       state.soil.moisturePercent = Math.max(12, state.soil.moisturePercent - 0.01 * tick.soilDryFactor); state.soil.layers.forEach((l,i)=>l.percent=Math.max(12,l.percent-(i?0.005:0.01) * tick.soilDryFactor));
     }
+    // Detector de vazamento/falha de fluxo (persistência; lib/vazamento.mjs).
+    if (state.leakDetector.flowOverrideLpm != null) state.flow.litersPerMinute = state.leakDetector.flowOverrideLpm;
+    const leak = evaluateLeak(state.leakDetector, { flowLpm: state.flow.litersPerMinute, irrigationOn: pumps.irrigation.on, wellOn: pumps.well.on, expectedFlowLpm: openZonesFlowLpm(state.zones) }, 1);
+    if (leak.newlyConfirmed) logEvent('vazamento', `${leak.message} (confirmado após ${state.leakDetector.sinceMin} min)`, 'segurança');
+    if (leak.action === 'desligar-irrigacao' && pumps.irrigation.on) setPump('irrigation', false, 'segurança');
     if (!tick.freezeLevel) { tank.highFloat = tank.levelPercent >= 95; tank.lowFloat = tank.levelPercent <= 15; }
     for (const [id, pump] of Object.entries(pumps)) {
       if (!pump.on) continue;
@@ -216,7 +223,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -356,6 +363,19 @@ export default function handler(req, res) {
           : 'Previsão sem chuva relevante — rega programada liberada pelo clima', body.source || 'api');
       }
       return { body: { ok: true, weather: summary } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (path === 'simulator/flow' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'simulator/flow', body, () => {
+      const { flowOverrideLpm, error } = parseFlowSimRequest(body);
+      if (error) return { status: 400, body: { error } };
+      state.leakDetector.flowOverrideLpm = flowOverrideLpm;
+      logEvent('vazamento', flowOverrideLpm == null
+        ? 'Simulação de fluxo encerrada — sensor volta à leitura do estado'
+        : `Fluxo simulado forçado em ${flowOverrideLpm} L/min (treino do detector)`, body.source || 'api');
+      return { body: { ok: true, leak: leakSummary(state.leakDetector) } };
     });
     return res.status(r.status).json(r.body);
   }
