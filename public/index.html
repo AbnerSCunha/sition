@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" id="themeColor" content="#0d2b26">
+<script>
+  // Tema antes da pintura (sem piscar): preferência salva ou sistema.
+  try {
+    var pref = localStorage.getItem('sition-theme') || 'auto';
+    var dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themePref = pref;
+  } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+</script>
 <title>Sition — automação inteligente do sítio</title>
 <link rel="icon" href="/logo.webp">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -165,6 +176,44 @@
   .zone-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .shadow3d{position:absolute;left:14px;right:14px;bottom:-7px;height:15px;border-radius:50%;
     background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 70%);filter:blur(3px)}
+
+  /* tema claro — mesma identidade glassmorphism/Inter, contraste p/ sol no sítio */
+  html[data-theme="light"]{--text:#10231c;--muted:rgba(16,35,28,.70);--green:#047857;--green2:#059669;
+    --water:#0369a1;--amber:#b45309;--glass:rgba(255,255,255,.58);--glass2:rgba(255,255,255,.72);
+    --stroke:rgba(16,60,45,.16);color-scheme:light}
+  html[data-theme="dark"]{color-scheme:dark}
+  html[data-theme="light"] body{background:
+      radial-gradient(1000px 620px at 88% -12%,rgba(45,212,191,.35),transparent 60%),
+      radial-gradient(820px 560px at -12% 8%,rgba(56,189,248,.30),transparent 58%),
+      radial-gradient(760px 620px at 55% 115%,rgba(34,197,94,.26),transparent 60%),
+      linear-gradient(160deg,#e8f4ef,#eef7f1 48%,#e6f2e9)}
+  html[data-theme="light"] .card{box-shadow:0 18px 44px rgba(16,60,45,.16),inset 0 1px 0 rgba(255,255,255,.7)}
+  html[data-theme="light"] .day,html[data-theme="light"] .stat,html[data-theme="light"] .safety span,
+  html[data-theme="light"] .icon,html[data-theme="light"] .zone-edit{
+    background:rgba(255,255,255,.55);border-color:rgba(16,60,45,.13)}
+  html[data-theme="light"] .row,html[data-theme="light"] .sched,html[data-theme="light"] .event{
+    border-bottom-color:rgba(16,60,45,.11)}
+  html[data-theme="light"] .chip{background:rgba(255,255,255,.6);border-color:rgba(16,60,45,.18)}
+  html[data-theme="light"] .chip:hover{color:var(--text);background:#fff}
+  html[data-theme="light"] .chip[aria-pressed="true"]{background:rgba(5,150,105,.16);
+    border-color:rgba(5,150,105,.5);color:#065f46}
+  html[data-theme="light"] .src{border-color:rgba(16,60,45,.2)}
+  html[data-theme="light"] .switch{border-color:rgba(16,60,45,.25);background:rgba(16,60,45,.14)}
+  html[data-theme="light"] .switch::after{background:#fff;box-shadow:0 1px 4px rgba(16,60,45,.35)}
+  html[data-theme="light"] .pill{color:#065f46}
+  html[data-theme="light"] .pill.warn{color:#92400e}
+  html[data-theme="light"] .advice{background:rgba(5,150,105,.12);border-color:rgba(5,150,105,.35)}
+  html[data-theme="light"] .gicon{background:linear-gradient(145deg,rgba(255,255,255,.85),rgba(255,255,255,.4));
+    border-color:rgba(16,60,45,.16);box-shadow:0 10px 24px rgba(16,60,45,.14),inset 0 1px 0 #fff}
+  html[data-theme="light"] .zone-form input{background:#fff;border-color:rgba(16,60,45,.22)}
+  html[data-theme="light"] .tank3d .mark{color:rgba(16,35,28,.72)}
+  html[data-theme="light"] #historyChart text{fill:rgba(16,35,28,.62)}
+  html[data-theme="light"] #historyChart line:not([stroke="#f87171"]){stroke:rgba(16,60,45,.14)}
+  html[data-theme="light"] :focus-visible{outline-color:#b45309}
+  html[data-theme="light"] .skip{background:#fff;color:var(--text)}
+  .theme-switch{display:flex;gap:6px;align-items:center}
+  .theme-switch .chip{padding:8px 12px}
+  .chip[aria-pressed="true"]{background:rgba(52,211,153,.22);border-color:rgba(52,211,153,.55);color:var(--text)}
 </style>
 </head>
 <body>
@@ -175,6 +224,11 @@
     <div><h1>Siti<span>on</span></h1>
       <div class="sub">Automação inteligente do sítio · poço, reservatório e pomar</div></div>
     <div class="badge" role="status" aria-live="polite"><span class="dot" id="connDot"></span><span id="conn">conectando à central…</span></div>
+    <div class="theme-switch" role="group" aria-label="Tema do painel">
+      <button class="chip" data-theme-pref="auto" aria-pressed="true" onclick="setTheme('auto')">Auto</button>
+      <button class="chip" data-theme-pref="light" aria-pressed="false" onclick="setTheme('light')">☀️ Claro</button>
+      <button class="chip" data-theme-pref="dark" aria-pressed="false" onclick="setTheme('dark')">🌙 Escuro</button>
+    </div>
   </header>
 
   <div class="grid">
@@ -299,6 +353,25 @@
 
 <script>
 const $ = id => document.getElementById(id);
+
+// Tema: auto segue o sistema; claro/escuro ficam salvos neste navegador.
+function applyTheme(){
+  const pref = document.documentElement.dataset.themePref || 'auto';
+  const dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelectorAll('[data-theme-pref]').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.themePref === pref)));
+  const meta = document.getElementById('themeColor');
+  if (meta) meta.setAttribute('content', dark ? '#0d2b26' : '#eef7f1');
+}
+function setTheme(pref){
+  document.documentElement.dataset.themePref = pref;
+  try { localStorage.setItem('sition-theme', pref); } catch (e) {}
+  applyTheme();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+applyTheme();
+
 
 const ICONS = {
   well: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v7" stroke="#7dd3fc" stroke-width="2.2" stroke-linecap="round"/><path d="M6 21c1.6-1.5 3.4-2.2 6-2.2S16.4 19.5 18 21" stroke="#5eead4" stroke-width="2.2" stroke-linecap="round"/><path d="M4 16.5c2.4-1.8 5-2.7 8-2.7s5.6.9 8 2.7" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/><path d="M8.5 7.5 12 11l3.5-3.5" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
