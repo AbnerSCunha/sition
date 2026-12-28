@@ -214,10 +214,65 @@
   .theme-switch{display:flex;gap:6px;align-items:center}
   .theme-switch .chip{padding:8px 12px}
   .chip[aria-pressed="true"]{background:rgba(52,211,153,.22);border-color:rgba(52,211,153,.55);color:var(--text)}
+
+  /* navegação lateral por seções (pedido do Abner 2026-12-28) */
+  .shell{display:grid;grid-template-columns:228px minmax(0,1fr);gap:20px;max-width:1380px;margin:0 auto;align-items:start}
+  .main{min-width:0}
+  .main .wrap{max-width:none;margin:0}
+  .sidebar{position:sticky;top:22px;padding:18px 14px;border-radius:26px;background:var(--glass);
+    border:1px solid var(--stroke);backdrop-filter:blur(18px) saturate(150%);
+    -webkit-backdrop-filter:blur(18px) saturate(150%);
+    box-shadow:0 18px 44px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.16)}
+  .side-brand{display:flex;align-items:center;gap:11px;padding:2px 8px 16px}
+  .side-name{font-size:21px;font-weight:800;letter-spacing:-.6px;line-height:1.05}
+  .side-name span{color:var(--green)}
+  .side-sub{color:var(--muted);font-size:12px;font-weight:600}
+  .side-nav{display:flex;flex-direction:column;gap:6px}
+  .nav-item{display:flex;align-items:center;gap:11px;width:100%;text-align:left;cursor:pointer;
+    padding:12px 13px;border-radius:16px;border:1px solid transparent;background:transparent;
+    color:var(--muted);font:inherit;font-size:15px;font-weight:700;transition:.2s}
+  .nav-item:hover{color:var(--text);background:rgba(255,255,255,.08)}
+  .nav-item[aria-current="page"]{color:var(--text);background:rgba(52,211,153,.18);
+    border-color:rgba(52,211,153,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+  .nav-ico{font-size:19px;line-height:1}
+  .side-foot{color:var(--muted);font-size:12px;font-weight:600;padding:16px 8px 2px}
+  .page{display:none}
+  #page-agenda .card{grid-column:span 8}
+  @media(max-width:900px){#page-agenda .card{grid-column:1/-1}}
+  .page.active{display:grid}
+  html[data-theme="light"] .sidebar{box-shadow:0 18px 44px rgba(16,60,45,.16),inset 0 1px 0 rgba(255,255,255,.7)}
+  html[data-theme="light"] .nav-item:hover{background:rgba(255,255,255,.65)}
+  html[data-theme="light"] .nav-item[aria-current="page"]{background:rgba(5,150,105,.15);border-color:rgba(5,150,105,.45)}
+  @media(max-width:900px){
+    body{padding-bottom:104px}
+    .shell{display:block}
+    .sidebar{position:fixed;left:10px;right:10px;bottom:10px;top:auto;z-index:40;padding:8px;
+      border-radius:22px}
+    .side-brand,.side-foot{display:none}
+    .side-nav{flex-direction:row;gap:4px}
+    .nav-item{flex:1;flex-direction:column;gap:3px;padding:9px 2px;font-size:11.5px;text-align:center;border-radius:15px}
+    .nav-ico{font-size:20px}
+  }
 </style>
 </head>
 <body>
 <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="side-brand">
+      <img src="/logo.webp" alt="" style="width:44px;height:44px;border-radius:14px">
+      <div><div class="side-name">Siti<span>on</span></div><div class="side-sub">central do sítio</div></div>
+    </div>
+    <nav class="side-nav" aria-label="Seções do painel">
+      <button class="nav-item" data-nav="controle" aria-current="page" onclick="showPage('controle')"><span class="nav-ico" aria-hidden="true">🎛️</span><span>Controle</span></button>
+      <button class="nav-item" data-nav="agenda" aria-current="false" onclick="showPage('agenda')"><span class="nav-ico" aria-hidden="true">🗓️</span><span>Agenda</span></button>
+      <button class="nav-item" data-nav="agua" aria-current="false" onclick="showPage('agua')"><span class="nav-ico" aria-hidden="true">💧</span><span>Água e solo</span></button>
+      <button class="nav-item" data-nav="seguranca" aria-current="false" onclick="showPage('seguranca')"><span class="nav-ico" aria-hidden="true">🛡️</span><span>Segurança</span></button>
+      <button class="nav-item" data-nav="sistema" aria-current="false" onclick="showPage('sistema')"><span class="nav-ico" aria-hidden="true">⚙️</span><span>Sistema</span></button>
+    </nav>
+    <div class="side-foot">Protótipo · ESP32 simulado</div>
+  </aside>
+  <main class="main">
 <div class="wrap" id="conteudo" tabindex="-1">
   <header>
     <img src="/logo.webp" alt="Logo Sition" style="width:56px;height:56px;border-radius:17px;box-shadow:0 10px 28px rgba(0,0,0,.35),0 0 24px rgba(45,212,191,.28)">
@@ -231,8 +286,8 @@
     </div>
   </header>
 
-  <div class="grid">
-    <section class="card wide"><h2>🌦️ Clima no sítio</h2>
+  <div class="grid page active" id="page-controle" data-page="controle" role="region" aria-label="Controle direto — uso diário">
+<section class="card wide"><h2>🌦️ Clima no sítio</h2>
       <div style="display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap">
         <div><div class="temp" id="wTemp">--°</div><div class="cond" id="wCond">buscando previsão…</div></div>
         <div class="wstats">
@@ -249,8 +304,7 @@
       </div>
       <div class="hist-stats"><span>Chuva prevista ≥8 mm nas próximas 24h (previsão fresca) pula a rega programada na agenda — ligar na mão continua possível. A previsão real (Open-Meteo) é registrada na central a cada 30 min e substitui a simulada.</span></div>
     </section>
-
-    <section class="card"><h2>💧 Reservatório</h2>
+<section class="card"><h2>💧 Reservatório</h2>
       <div class="tank-row">
         <div class="tank3d"><div class="shadow3d"></div>
           <div class="cyl"><div class="water" id="water"></div><div class="shine"></div></div>
@@ -260,15 +314,13 @@
           <div class="liters" id="liters">-- de 5.000 L</div>
           <span class="pill" id="levelPill">nível saudável</span></div>
       </div></section>
-
-    <section class="card"><h2>⚙️ Bombas</h2>
+<section class="card"><h2>⚙️ Bombas</h2>
       <div id="pumps"></div>
       <div class="chips">
         <button class="chip" onclick="timed('irrigation',40)">🌳 Encharcar bacias · 40 min</button>
         <button class="chip" onclick="timed('well',60)">🕳️ Encher reservatório</button>
       </div></section>
-
-    <section class="card"><h2>🌿 Solo e vazão</h2>
+<section class="card"><h2>🌿 Solo e vazão</h2>
       <div class="stats">
         <div class="stat"><b id="soil">--%</b><small>umidade do solo</small>
           <div class="bar"><i id="soilBar" style="width:0%"></i></div></div>
@@ -276,34 +328,37 @@
         <div class="stat"><b id="today">0 L</b><small>irrigado hoje</small></div>
         <div class="stat"><b id="zonesOn">0</b><small>setores abertos</small></div>
       </div></section>
-
-    <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div>
+<section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div>
       <div class="chips"><button class="chip" data-key="zone-new" onclick="newZone()">➕ Nova zona</button></div>
       <div class="advice" id="zoneBox" role="status" aria-live="polite" style="margin-top:12px">Cadastro de cada setor: nome, cultura, vazão estimada e umidade alvo. Editar nunca abre válvula nem liga bomba.</div></section>
-
-    <section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
-
-    <section class="card"><h2>⏸️ Modo de operação</h2>
-      <div class="advice" id="modeBox" role="status" aria-live="polite" style="margin-top:0">Modo normal — operação completa.</div>
-      <div class="chips">
-        <button class="chip" data-key="mode-normal" onclick="setMode('normal')">✅ Normal</button>
-        <button class="chip" data-key="mode-chuva" onclick="setMode('chuva', 24)">🌧️ Chuva · 24h</button>
-        <button class="chip" data-key="mode-ferias" onclick="setMode('ferias')">🏖️ Férias</button>
-        <button class="chip" data-key="mode-pausa" onclick="setMode('pausa')">🛑 Pausa geral</button>
+    <section class="card"><h2>🔔 Alertas · resumo</h2>
+      <div id="alertsSummary" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div>
+      <div class="chips"><button class="chip" data-key="goto-seguranca" onclick="showPage('seguranca')">Ver alertas e proteções →</button></div></section>
+  </div>
+  <div class="grid page" id="page-agenda" data-page="agenda" role="region" aria-label="Agenda e decisão inteligente">
+<section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
+  </div>
+  <div class="grid page" id="page-agua" data-page="agua" role="region" aria-label="Água, solo, histórico e custo">
+<section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
+      <div class="legend">
+        <span><i style="background:#38bdf8"></i>Reservatório</span>
+        <span><i style="background:#34d399"></i>Solo 15 cm</span>
+        <span><i style="background:#fcd34d"></i>Solo 40 cm</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#f87171 0 5px,transparent 5px 9px)"></i>mín. irrigação 15%</span>
       </div>
-      <div class="hist-stats"><span>Chuva/férias suspendem só a irrigação — o poço segue enchendo o reservatório. Pausa geral desliga e bloqueia as duas bombas.</span></div></section>
-
-    <section class="card"><h2>🧪 Simulador de cenários</h2>
-      <div class="advice" id="scenarioBox" role="status" aria-live="polite" style="margin-top:0">Nenhum cenário ativo — operação simulada normal.</div>
-      <div class="chips">
-        <button class="chip" data-key="scenario-seca" onclick="setScenario('seca')">🏜️ Seca</button>
-        <button class="chip" data-key="scenario-sensor" onclick="setScenario('sensor-travado')">📟 Sensor travado</button>
-        <button class="chip" data-key="scenario-energia" onclick="setScenario('queda-energia')">🔌 Queda de energia</button>
-        <button class="chip" data-key="scenario-normal" onclick="setScenario('normal')">✅ Encerrar cenário</button>
-      </div>
-      <div class="hist-stats"><span>Só treino no simulador: seca testa o poço automático; sensor travado e queda de energia bloqueiam ligar bomba. Encerrar restaura nível/solo/sinal sem religar bomba nem reabrir válvula.</span></div></section>
-
-    <section class="card"><h2>🩸 Detecção de vazamento</h2>
+      <div id="historyChart"><div class="event">Carregando histórico…</div></div>
+      <div class="hist-stats" id="historyStats"></div></section>
+<section class="card"><h2>📊 Água da semana · por zona <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
+      <div id="waterWeek"><div class="event">Calculando a semana…</div></div>
+      <div class="hist-stats" id="waterWeekNote"></div>
+      <div class="chips"><button class="chip" data-key="report-csv" onclick="location.href='/api/report/weekly.csv'">⬇️ Relatório CSV</button></div></section>
+<section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
+      <div id="energy"><div class="event">Calculando consumo…</div></div>
+      <div class="hist-stats" id="energyNote"></div></section>
+  </div>
+  <div class="grid page" id="page-seguranca" data-page="seguranca" role="region" aria-label="Segurança e proteções">
+<section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
+<section class="card"><h2>🩸 Detecção de vazamento</h2>
       <div class="advice" id="leakBox" role="status" aria-live="polite" style="margin-top:0">Fluxo normal — nenhum vazamento ou falha de fluxo.</div>
       <div class="chips">
         <button class="chip" data-key="leak-sim-vazamento" onclick="setFlowSim(3)">💧 Simular vazamento · 3 L/min</button>
@@ -311,8 +366,7 @@
         <button class="chip" data-key="leak-sim-clear" onclick="setFlowSim(null)">✅ Encerrar simulação</button>
       </div>
       <div class="hist-stats"><span>O detector confirma após 2 min de condição mantida (pico isolado não dispara). Rompimento ou irrigação sem fluxo desligam a bomba com lockout; vazamento com bombas desligadas estima o volume perdido. Botões são treino no simulador.</span></div></section>
-
-    <section class="card"><h2>🔌 Contatores e proteções</h2>
+<section class="card"><h2>🔌 Contatores e proteções</h2>
       <div class="advice" id="contactorBox" role="status" aria-live="polite" style="margin-top:0">Comando e feedback dos contatores conferem.</div>
       <div class="chips">
         <button class="chip" data-key="contactor-sim-colado" onclick="setContactorSim('well','colado')">⚡ Simular contato colado · poço</button>
@@ -320,19 +374,7 @@
         <button class="chip" data-key="contactor-sim-clear" onclick="setContactorSim(null,null)">✅ Encerrar simulação</button>
       </div>
       <div class="hist-stats"><span>O contato auxiliar do contator confirma se a bomba fechou de verdade. Contato colado não desliga pelo comando (abrir o disjuntor); térmico/DR desarmado bloqueia religar até conferir a causa e rearmar no quadro. Botões são treino no simulador.</span></div></section>
-
-    <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
-
-    <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
-      <div id="energy"><div class="event">Calculando consumo…</div></div>
-      <div class="hist-stats" id="energyNote"></div></section>
-
-    <section class="card"><h2>📊 Água da semana · por zona <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
-      <div id="waterWeek"><div class="event">Calculando a semana…</div></div>
-      <div class="hist-stats" id="waterWeekNote"></div>
-      <div class="chips"><button class="chip" data-key="report-csv" onclick="location.href='/api/report/weekly.csv'">⬇️ Relatório CSV</button></div></section>
-
-    <section class="card"><h2>🛡️ Proteções ativas</h2>
+<section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
         <span>Boia de nível alto corta o poço</span>
         <span>Boia de nível baixo impede bomba seca</span>
@@ -346,18 +388,27 @@
         <span>Feedback do contator confere o comando</span>
         <span>Térmico/DR desarmado bloqueia religar</span>
       </div></section>
-
-    <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
-      <div class="legend">
-        <span><i style="background:#38bdf8"></i>Reservatório</span>
-        <span><i style="background:#34d399"></i>Solo 15 cm</span>
-        <span><i style="background:#fcd34d"></i>Solo 40 cm</span>
-        <span><i style="background:repeating-linear-gradient(90deg,#f87171 0 5px,transparent 5px 9px)"></i>mín. irrigação 15%</span>
+<section class="card"><h2>⏸️ Modo de operação</h2>
+      <div class="advice" id="modeBox" role="status" aria-live="polite" style="margin-top:0">Modo normal — operação completa.</div>
+      <div class="chips">
+        <button class="chip" data-key="mode-normal" onclick="setMode('normal')">✅ Normal</button>
+        <button class="chip" data-key="mode-chuva" onclick="setMode('chuva', 24)">🌧️ Chuva · 24h</button>
+        <button class="chip" data-key="mode-ferias" onclick="setMode('ferias')">🏖️ Férias</button>
+        <button class="chip" data-key="mode-pausa" onclick="setMode('pausa')">🛑 Pausa geral</button>
       </div>
-      <div id="historyChart"><div class="event">Carregando histórico…</div></div>
-      <div class="hist-stats" id="historyStats"></div></section>
-
-    <section class="card"><h2>💾 Backup e exportação</h2>
+      <div class="hist-stats"><span>Chuva/férias suspendem só a irrigação — o poço segue enchendo o reservatório. Pausa geral desliga e bloqueia as duas bombas.</span></div></section>
+<section class="card"><h2>🧪 Simulador de cenários</h2>
+      <div class="advice" id="scenarioBox" role="status" aria-live="polite" style="margin-top:0">Nenhum cenário ativo — operação simulada normal.</div>
+      <div class="chips">
+        <button class="chip" data-key="scenario-seca" onclick="setScenario('seca')">🏜️ Seca</button>
+        <button class="chip" data-key="scenario-sensor" onclick="setScenario('sensor-travado')">📟 Sensor travado</button>
+        <button class="chip" data-key="scenario-energia" onclick="setScenario('queda-energia')">🔌 Queda de energia</button>
+        <button class="chip" data-key="scenario-normal" onclick="setScenario('normal')">✅ Encerrar cenário</button>
+      </div>
+      <div class="hist-stats"><span>Só treino no simulador: seca testa o poço automático; sensor travado e queda de energia bloqueiam ligar bomba. Encerrar restaura nível/solo/sinal sem religar bomba nem reabrir válvula.</span></div></section>
+  </div>
+  <div class="grid page" id="page-sistema" data-page="sistema" role="region" aria-label="Sistema, backup e acontecimentos">
+<section class="card"><h2>💾 Backup e exportação</h2>
       <div class="chips">
         <button class="chip" data-key="backup-json" onclick="downloadBackup()">⬇️ Backup JSON</button>
         <button class="chip" data-key="backup-csv" onclick="location.href='/api/backup/events.csv'">⬇️ Eventos CSV</button>
@@ -365,15 +416,31 @@
       </div>
       <input type="file" id="backupFile" accept="application/json,.json" hidden onchange="importBackup(this)">
       <div class="advice" id="backupBox" role="status" aria-live="polite">Guarda zonas, programações e limites. Importar nunca liga bomba: só restaura a configuração validada.</div></section>
-
-    <section class="card full"><h2>📜 Últimos acontecimentos</h2>
+<section class="card full"><h2>📜 Últimos acontecimentos</h2>
       <div id="events"><div class="event">Nenhum acionamento ainda nesta sessão.</div></div></section>
   </div>
   <footer>Sition · protótipo com ESP32 simulado — nenhum equipamento real conectado ainda · clima: Open-Meteo</footer>
 </div>
+  </main>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
+
+// Navegação por seções: lateral no computador, barra inferior no celular.
+const PAGES = ['controle','agenda','agua','seguranca','sistema'];
+function showPage(id, focusMain){
+  if (!PAGES.includes(id)) id = 'controle';
+  document.querySelectorAll('.page').forEach(pg => pg.classList.toggle('active', pg.dataset.page === id));
+  document.querySelectorAll('[data-nav]').forEach(b =>
+    b.setAttribute('aria-current', b.dataset.nav === id ? 'page' : 'false'));
+  if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+  if (focusMain) document.getElementById('conteudo').focus({preventScroll:true});
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+addEventListener('hashchange', () => showPage(location.hash.slice(1)));
+showPage(location.hash.slice(1) || 'controle');
+
 
 // Tema: auto segue o sistema; claro/escuro ficam salvos neste navegador.
 function applyTheme(){
@@ -663,6 +730,11 @@ async function refresh(){
       : '✅ Comando e feedback dos contatores conferem — térmico e DR armados.';
   }
   const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
+  const crit = (s.alerts || []).filter(a => a.severity === 'critico').length;
+  $('alertsSummary').innerHTML = (s.alerts && s.alerts.length)
+    ? '<div class="event"><span>' + (crit ? '🚨 ' + crit + ' alerta(s) crítico(s)' : '⚠️ ' + s.alerts.length + ' alerta(s)')
+      + ' — ' + s.alerts[0].message + '</span></div>'
+    : '<div class="event">Nenhum alerta agora. ✅</div>';
   $('alerts').innerHTML = (s.alerts && s.alerts.length)
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
