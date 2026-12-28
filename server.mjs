@@ -11,6 +11,7 @@ import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, mo
 import { freshCommandRegistry, runCommand, commandRegistrySummary } from './lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zonas.mjs';
+import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from './lib/relatorio.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -43,6 +44,7 @@ const freshState = () => {
   // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
   s.history = seedHistory(s, Date.now());
   s.energy = seedEnergy();
+  s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
   return s;
 };
@@ -165,6 +167,7 @@ setInterval(() => {
   // 1 tick = 1 min simulado de operação: contabiliza energia das bombas
   // ligadas, classificado pela janela tarifária vigente.
   recordEnergy(state.energy, state.pumps, 1, insideTariffAt(Date.now()));
+  recordWater(state.waterWeek, state.zones, state.pumps.irrigation.on, 1, Date.now());
   const { tank, pumps } = state;
   if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
   if (pumps.irrigation.on) {
@@ -228,8 +231,13 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
+  if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
+  if (route === '/api/report/weekly.csv' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-agua-semana.csv"' });
+    return res.end(weeklyCsv(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now())));
+  }
   if (route === '/api/backup' && req.method === 'GET') return send(res, 200, exportBackup(state));
   if (route === '/api/backup/events.csv' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-eventos.csv"' });
@@ -350,7 +358,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

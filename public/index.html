@@ -240,6 +240,11 @@
       <div id="energy"><div class="event">Calculando consumo…</div></div>
       <div class="hist-stats" id="energyNote"></div></section>
 
+    <section class="card"><h2>📊 Água da semana · por zona <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
+      <div id="waterWeek"><div class="event">Calculando a semana…</div></div>
+      <div class="hist-stats" id="waterWeekNote"></div>
+      <div class="chips"><button class="chip" data-key="report-csv" onclick="location.href='/api/report/weekly.csv'">⬇️ Relatório CSV</button></div></section>
+
     <section class="card"><h2>🛡️ Proteções ativas</h2>
       <div class="safety">
         <span>Boia de nível alto corta o poço</span>
@@ -418,6 +423,19 @@ function renderEnergy(s){
     + `<span>Faixa: mínimo com desconto de irrigante de ${e.irrigantDiscountPercent}% na janela, máximo sem desconto. Tarifa ilustrativa de ${brl(e.pricePerKwhBrl)}/kWh e poço a 1,1 kW presumido — confirmar na conta de luz e na placa do motor.</span>`;
 }
 
+function renderWaterWeek(s){
+  const r = s.waterReport;
+  if (!r || !r.zones){ $('waterWeek').innerHTML = '<div class="event">Relatório indisponível.</div>'; return; }
+  const num = v => Math.round(v).toLocaleString('pt-BR');
+  $('waterWeek').innerHTML = r.zones.map(z => `<div class="row"><div class="gicon">${ICONS.zoneOn}</div>
+    <div><b>${esc(z.label)}${z.removed ? ' (excluída)' : ''}</b><small>${num(z.minutes)} min na semana · ${z.sharePercent}% do total · planejado ${num(z.plannedNext7Liters)} L nos próximos 7 dias</small>
+    <div class="bar"><i style="width:${z.sharePercent}%"></i></div></div>
+    <span class="src" style="font-size:13px">${num(z.liters)} L</span></div>`).join('');
+  $('waterWeekNote').innerHTML =
+    `<span>Últimos 7 dias <b>${num(r.totals.liters)} L</b> · média <b>${num(r.totals.avgLitersPerDay)} L/dia</b></span>`
+    + `<span>Planejado pelas programações: <b>${num(r.totals.plannedNext7Liters)} L</b> nos próximos 7 dias. Volume estimado por minutos × vazão cadastrada de cada zona.</span>`;
+}
+
 let lastOk = null;
 async function refresh(){
   const focusKey = document.activeElement?.dataset?.key;
@@ -496,6 +514,7 @@ async function refresh(){
     : '<div class="event">Nenhum alerta agora. ✅</div>';
   renderHistory(s);
   renderEnergy(s);
+  renderWaterWeek(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>

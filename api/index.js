@@ -6,6 +6,7 @@ import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, mo
 import { freshCommandRegistry, runCommand, commandRegistrySummary } from '../lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zonas.mjs';
+import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/relatorio.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -37,6 +38,7 @@ function freshState() {
   // Histórico 24h simulado (série inicial gerada; pontos novos do estado).
   s.history = seedHistory(s, Date.now());
   s.energy = seedEnergy();
+  s.waterWeek = seedWeeklyWater(s.zones, s.schedules, Date.now());
   s.operationMode = freshMode();
   return s;
 }
@@ -160,6 +162,7 @@ function advance() {
     const { tank, pumps } = state;
     // 1 passo = 1 min simulado: contabiliza energia na janela tarifária atual.
     recordEnergy(state.energy, pumps, 1, insideTariffAt(now));
+    recordWater(state.waterWeek, state.zones, pumps.irrigation.on, 1, now);
     if (pumps.well.on) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
     if (pumps.irrigation.on) {
       tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
@@ -194,8 +197,14 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
+  if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
+  if (path === 'report/weekly.csv' && req.method === 'GET') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="sition-agua-semana.csv"');
+    return res.status(200).send(weeklyCsv(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now())));
+  }
   if (path === 'backup' && req.method === 'GET') return res.json(exportBackup(state));
   if (path === 'backup/events.csv' && req.method === 'GET') {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
