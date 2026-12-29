@@ -16,6 +16,7 @@ import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary }
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from '../lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from '../lib/campo.mjs';
 import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from '../lib/captacao.mjs';
+import { tankAutonomy } from '../lib/autonomia.mjs';
 import { plan48h } from '../lib/plano.mjs';
 import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from '../lib/manutencao.mjs';
 // API serverless (Vercel) — ESP32 simulado.
@@ -113,7 +114,8 @@ function agendaDecision() {
     blockers: { modeReason, modeUntil: state.operationMode.until, scenarioBlock,
       tankLow: state.tank.levelPercent <= 15, soilVeto: soil.veto,
       weatherVeto: weather.veto, weatherReason: weather.reason } });
-  return { plan48h: plan, wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+  return { plan48h: plan, autonomy: tankAutonomy({ tank: state.tank, plan,
+      plannedNext7Liters: weeklyReport(state.waterWeek, state.zones, state.schedules, at).totals.plannedNext7Liters }), wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: tariffSummary(state.tariff, at),
