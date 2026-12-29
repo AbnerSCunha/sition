@@ -434,6 +434,16 @@
       <div class="hist-stats"><span>Só treino no simulador: seca testa o poço automático; sensor travado e queda de energia bloqueiam ligar bomba. Encerrar restaura nível/solo/sinal sem religar bomba nem reabrir válvula.</span></div></section>
   </div>
   <div class="grid page" id="page-sistema" data-page="sistema" role="region" aria-label="Sistema, backup e acontecimentos">
+<section class="card"><h2>📟 Firmware e autonomia <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
+      <div class="advice" id="firmwareBox" role="status" aria-live="polite" style="margin-top:0">Central online — agenda na NVS, relógio RTC, saídas desligadas em todo boot.</div>
+      <div class="chips">
+        <button class="chip" data-key="fw-drop" onclick="setFirmwareSim('mqtt-drop')">📡 Simular queda de rede</button>
+        <button class="chip" data-key="fw-reconnect" onclick="setFirmwareSim('mqtt-reconnect')">✅ Reconectar</button>
+        <button class="chip" data-key="fw-watchdog" onclick="setFirmwareSim('watchdog-reset')">🐕 Watchdog</button>
+        <button class="chip" data-key="fw-power" onclick="setFirmwareSim('power-return')">🔌 Energia voltou</button>
+        <button class="chip" data-key="fw-ota" onclick="setFirmwareSim('ota-check')">⬆️ Verificar OTA</button>
+      </div>
+      <div class="hist-stats"><span>Sem internet a agenda segue pela NVS/RTC e as proteções locais valem. Watchdog/retorno de energia desligam tudo no boot — nada religa sozinho. OTA só manual, parado e online.</span></div></section>
 <section class="card"><h2>💾 Backup e exportação</h2>
       <div class="chips">
         <button class="chip" data-key="backup-json" onclick="downloadBackup()">⬇️ Backup JSON</button>
@@ -533,6 +543,11 @@ async function setContactorSim(pump, fault){
   const body = pump == null ? {clear:true, source:'site'} : {pump, fault, source:'site'};
   await api('/api/simulator/contactor', {method:'POST', headers:{'Content-Type':'application/json'},
     body: cmd(body)}); refresh(); }
+async function setFirmwareSim(event){
+  const r = await api('/api/simulator/firmware', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({event, source:'site'})});
+  if (r.message) $('firmwareBox').textContent = r.message;
+  refresh(); }
 async function downloadBackup(){
   const b = await api('/api/backup');
   const a = document.createElement('a');
@@ -845,6 +860,12 @@ async function refresh(){
   $('alerts').innerHTML = (s.alerts && s.alerts.length)
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
+  if (s.firmware){
+    const f = s.firmware;
+    $('firmwareBox').textContent = (f.mqtt.connected ? '✅ Online' : '📡 Offline autônomo (retry em ' + f.mqtt.nextRetrySec + 's)')
+      + ' · boot nº ' + f.bootCount + ' (' + f.lastBootReason + ') · NVS v' + f.nvs.configVersion
+      + ' · watchdog ' + f.watchdog.resets + ' reset(s) · OTA ' + (f.otaAllowedNow ? 'liberado (manual)' : 'bloqueado agora') + '.';
+  }
   renderHistory(s);
   renderEnergy(s); renderTariff(s); renderCameras(s);
   renderWaterWeek(s);

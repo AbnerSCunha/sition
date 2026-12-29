@@ -18,6 +18,7 @@ import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } fro
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from './lib/contator.mjs';
 import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from './lib/tarifa.mjs';
 import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary } from './lib/cameras.mjs';
+import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from './lib/firmware.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -58,6 +59,7 @@ const freshState = () => {
   s.contactors = freshContactors();
   s.tariff = freshTariff();
   s.cameras = freshCameras();
+  s.firmwareState = freshFirmware();
   return s;
 };
 let state = freshState();
@@ -279,7 +281,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -500,6 +502,27 @@ const server = http.createServer(async (req, res) => {
     });
     return send(res, r.status, r.body);
   }
+  if (route === '/api/simulator/firmware' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'simulator/firmware', body, () => {
+      const parsed = parseFirmwareSimRequest(body);
+      if (parsed.error) return { status: 400, body: { error: parsed.error } };
+      const result = applyFirmwareEvent(state.firmwareState, parsed.event,
+        { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on });
+      state.firmwareState = result.firmware;
+      if (result.outputsMustTurnOff) {
+        // Boot seguro: bombas desligadas e válvulas fechadas; religar é
+        // decisão nova das regras (manual/automático), nunca memória.
+        for (const pump of Object.values(state.pumps)) { pump.on = false; pump.remainingMin = null; }
+        for (const zone of state.zones) zone.valveOn = false;
+        state.device.online = true;
+      }
+      logEvent('firmware', result.message, body.source || 'api');
+      return { body: { ok: true, message: result.message,
+        firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }) } };
+    });
+    return send(res, r.status, r.body);
+  }
   if (route === '/api/simulator/reset' && req.method === 'POST') {
     state = freshState();
     commandRegistry = freshCommandRegistry();
@@ -507,7 +530,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET/POST /api/cameras', 'PATCH/DELETE /api/cameras/:id', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET/POST /api/cameras', 'PATCH/DELETE /api/cameras/:id', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/firmware', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

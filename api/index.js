@@ -13,6 +13,7 @@ import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } fro
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from '../lib/contator.mjs';
 import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from '../lib/tarifa.mjs';
 import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary } from '../lib/cameras.mjs';
+import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from '../lib/firmware.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -52,6 +53,7 @@ function freshState() {
   s.contactors = freshContactors();
   s.tariff = freshTariff();
   s.cameras = freshCameras();
+  s.firmwareState = freshFirmware();
   return s;
 }
 if (!state) state = freshState();
@@ -245,7 +247,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -459,6 +461,27 @@ export default function handler(req, res) {
         ? 'Simulação de falha de contator encerrada (manutenção feita)'
         : `Falha simulada de contator/proteção: ${state.pumps[parsed.pump].label} — ${parsed.fault}`, body.source || 'api');
       return { body: { ok: true, contactors: contactorSummary(state.contactors, state.pumps) } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (path === 'simulator/firmware' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'simulator/firmware', body, () => {
+      const parsed = parseFirmwareSimRequest(body);
+      if (parsed.error) return { status: 400, body: { error: parsed.error } };
+      const result = applyFirmwareEvent(state.firmwareState, parsed.event,
+        { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on });
+      state.firmwareState = result.firmware;
+      if (result.outputsMustTurnOff) {
+        // Boot seguro: bombas desligadas e válvulas fechadas; religar é
+        // decisão nova das regras (manual/automático), nunca memória.
+        for (const pump of Object.values(state.pumps)) { pump.on = false; pump.remainingMin = null; }
+        for (const zone of state.zones) zone.valveOn = false;
+        state.device.online = true;
+      }
+      logEvent('firmware', result.message, body.source || 'api');
+      return { body: { ok: true, message: result.message,
+        firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }) } };
     });
     return res.status(r.status).json(r.body);
   }
