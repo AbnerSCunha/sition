@@ -335,7 +335,7 @@
 <section class="card"><h2>🌳 Setores do pomar</h2><div id="zones"></div>
       <div class="chips"><button class="chip" data-key="zone-new" onclick="newZone()">➕ Nova zona</button></div>
       <div class="advice" id="zoneBox" role="status" aria-live="polite" style="margin-top:12px">Cadastro de cada setor: nome, cultura, vazão estimada e umidade alvo. Editar nunca abre válvula nem liga bomba.</div></section>
-    <section class="card"><h2>🔔 Alertas · resumo</h2>
+    <section class="card"><h2>☀️ Resumo do dia</h2>
       <div id="alertsSummary" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div>
       <div class="chips"><button class="chip" data-key="goto-seguranca" onclick="showPage('seguranca')">Ver alertas e proteções →</button></div></section>
   </div>
@@ -1030,10 +1030,18 @@ async function refresh(){
   }
   const ALERT_ICON = { critico: '🚨', atencao: '⚠️', info: 'ℹ️' };
   const crit = (s.alerts || []).filter(a => a.severity === 'critico').length;
-  $('alertsSummary').innerHTML = (s.alerts && s.alerts.length)
-    ? '<div class="event"><span>' + (crit ? '🚨 ' + crit + ' alerta(s) crítico(s)' : '⚠️ ' + s.alerts.length + ' alerta(s)')
-      + ' — ' + s.alerts[0].message + '</span></div>'
-    : '<div class="event">Nenhum alerta agora. ✅</div>';
+  if (s.dailyBrief){
+    const b = s.dailyBrief;
+    $('alertsSummary').innerHTML = '<div class="event"><span><b>' + b.headline + '</b></span></div>'
+      + (b.actions || []).map(a => '<div class="event"><span>' + (ALERT_ICON[a.severity] || 'ℹ️') + ' ' + a.text + '</span>'
+        + (a.action ? '<span class="src">' + a.action + '</span>' : '') + '</div>').join('')
+      + ((b.facts || []).length ? '<div class="hist-stats"><span>' + b.facts.join(' · ') + '</span></div>' : '');
+  } else {
+    $('alertsSummary').innerHTML = (s.alerts && s.alerts.length)
+      ? '<div class="event"><span>' + (crit ? '🚨 ' + crit + ' alerta(s) crítico(s)' : '⚠️ ' + s.alerts.length + ' alerta(s)')
+        + ' — ' + s.alerts[0].message + '</span></div>'
+      : '<div class="event">Nenhum alerta agora. ✅</div>';
+  }
   $('alerts').innerHTML = (s.alerts && s.alerts.length)
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
