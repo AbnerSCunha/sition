@@ -338,7 +338,7 @@
       <div class="chips"><button class="chip" data-key="goto-seguranca" onclick="showPage('seguranca')">Ver alertas e proteções →</button></div></section>
   </div>
   <div class="grid page" id="page-agenda" data-page="agenda" role="region" aria-label="Agenda e decisão inteligente">
-<section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div></section>
+<section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div><div id="planoBox" style="margin-top:12px"></div></section>
   </div>
   <div class="grid page" id="page-agua" data-page="agua" role="region" aria-label="Água, solo, histórico e custo">
 <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
@@ -946,6 +946,18 @@ async function refresh(){
       ? '✅ Agenda inteligente: condições ok para a próxima rega programada.'
       : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt
       + (s.agenda.alerts && s.agenda.alerts.length ? ' ⚠️ ' + s.agenda.alerts.join(' ') : '');
+    const plan = s.agenda.plan48h;
+    if (plan){
+      const ico = { prevista:'✅', segurada:'⏸️', 'fora-da-janela':'⚡' };
+      const rotulo = { prevista:'prevista', segurada:'segurada', 'fora-da-janela':'rega fora da janela tarifária' };
+      $('planoBox').innerHTML = '<strong>Próximas 48h</strong> <span style="opacity:.75">(' + esc(plan.note) + ')</span>'
+        + (plan.items.length ? plan.items.map(i =>
+            '<div class="event">' + ico[i.status] + ' ' + esc(new Date(i.at).toLocaleString('pt-BR',{weekday:'short',hour:'2-digit',minute:'2-digit'}))
+            + ' · ' + esc(i.zoneLabel) + ' · ' + i.durationMin + ' min'
+            + (i.estimatedLiters != null ? ' · ~' + i.estimatedLiters.toLocaleString('pt-BR') + ' L' : '')
+            + ' — ' + rotulo[i.status] + (i.reasons.length ? ': ' + esc(i.reasons.join('; ')) : '') + '</div>').join('')
+          : '<div class="event">Nenhuma rega programada nas próximas 48h.</div>');
+    }
   }
   if (s.mode){
     const untilTxt = s.mode.until ? ' até ' + new Date(s.mode.until).toLocaleString('pt-BR',

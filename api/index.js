@@ -16,6 +16,7 @@ import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary }
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from '../lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from '../lib/campo.mjs';
 import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from '../lib/captacao.mjs';
+import { plan48h } from '../lib/plano.mjs';
 import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from '../lib/manutencao.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
@@ -108,7 +109,11 @@ function agendaDecision() {
   const insideTariff = insideTariffAt(at);
   if (!insideTariff) reasons.push(`fora da janela tarifária${state.tariff.provisional ? ' provisória' : ''} (${formatBlocks(state.tariff.blocks)})`);
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
-  return { wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+  const plan = plan48h({ schedules: state.schedules, zones: state.zones, tariff: state.tariff, now: at,
+    blockers: { modeReason, modeUntil: state.operationMode.until, scenarioBlock,
+      tankLow: state.tank.levelPercent <= 15, soilVeto: soil.veto,
+      weatherVeto: weather.veto, weatherReason: weather.reason } });
+  return { plan48h: plan, wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: tariffSummary(state.tariff, at),
