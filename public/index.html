@@ -315,7 +315,8 @@
         <div><div class="big" id="level">--%</div>
           <div class="liters" id="liters">-- de 5.000 L</div>
           <span class="pill" id="levelPill">nível saudável</span>
-          <div class="liters" id="autonomyBox" style="margin-top:8px"></div></div>
+          <div class="liters" id="autonomyBox" style="margin-top:8px"></div>
+          <div class="liters" id="rechargeBox" style="margin-top:4px"></div></div>
       </div></section>
 <section class="card"><h2>⚙️ Bombas</h2>
       <div id="pumps"></div>
@@ -918,6 +919,20 @@ async function refresh(){
     else if (aut.covers48h === false) txt += ' · ⚠️ não cobre as próximas 48h (~' + fmtL(aut.next48Liters) + ') — encher antes';
     else if (aut.next48Liters == null) txt += ' · cobertura de 48h sem vazão cadastrada p/ estimar';
     $('autonomyBox').textContent = txt;
+  }
+  const rec = s.agenda && s.agenda.recharge;
+  if (rec){
+    const fmtL2 = (v) => v.toLocaleString('pt-BR') + ' L';
+    const fmtMin = (m) => m >= 60 ? Math.floor(m/60) + 'h' + String(m%60).padStart(2,'0') : m + ' min';
+    let txt;
+    if (rec.status === 'cheio') txt = '🕳️ Recarga: no alvo de ' + rec.targetPercent + '%';
+    else if (rec.status === 'sensor-invalido') txt = '🕳️ Recarga: sem estimativa (sensor de nível inválido)';
+    else if (rec.minutesToTarget == null) txt = '🕳️ Recarga: faltam ' + fmtL2(rec.litersToTarget) + ' p/ ' + rec.targetPercent + '% · tempo só com a vazão do poço medida';
+    else if (rec.status === 'enchendo') txt = '🕳️ Enchendo: faltam ' + fmtL2(rec.litersToTarget) + ' · ~' + fmtMin(rec.minutesToTarget) + ' p/ ' + rec.targetPercent + '%';
+    else txt = '🕳️ Recarga: faltam ' + fmtL2(rec.litersToTarget) + ' p/ ' + rec.targetPercent + '% · ~' + fmtMin(rec.minutesToTarget) + ' de bomba' + (rec.status === 'manual-desligado' ? ' (poço desligado na mão)' : rec.status === 'bloqueado' ? ' (poço em lockout)' : '');
+    if (rec.status === 'deveria-encher') txt += ' · ⚠️ nível abaixo do gatilho e poço desligado';
+    if (rec.status === 'nao-enchendo') txt = '🕳️ Recarga: ⚠️ irrigação tirando tanto quanto o poço repõe — nível não sobe enquanto regar';
+    $('rechargeBox').textContent = txt;
   }
   $('pumps').innerHTML = pumpRow('well', s.pumps.well, ICONS.well) + pumpRow('irrigation', s.pumps.irrigation, ICONS.irrigation);
   $('soil').textContent = Math.round(s.soil.moisturePercent) + '%';

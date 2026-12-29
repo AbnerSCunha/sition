@@ -21,6 +21,7 @@ import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary }
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from './lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from './lib/campo.mjs';
 import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from './lib/captacao.mjs';
+import { tankRecharge } from './lib/recarga.mjs';
 import { tankAutonomy } from './lib/autonomia.mjs';
 import { plan48h } from './lib/plano.mjs';
 import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from './lib/manutencao.mjs';
@@ -123,7 +124,10 @@ function agendaDecision() {
       tankLow: state.tank.levelPercent <= 15, soilVeto: soil.veto,
       weatherVeto: weather.veto, weatherReason: weather.reason } });
   return { plan48h: plan, autonomy: tankAutonomy({ tank: state.tank, plan,
-      plannedNext7Liters: weeklyReport(state.waterWeek, state.zones, state.schedules, at).totals.plannedNext7Liters }), wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+      plannedNext7Liters: weeklyReport(state.waterWeek, state.zones, state.schedules, at).totals.plannedNext7Liters }),
+    recharge: tankRecharge({ tank: state.tank, wellPump: state.pumps.well,
+      flowLitersPerSecond: state.wellCapture.config.flowLitersPerSecond,
+      irrigationOn: state.pumps.irrigation.on, irrigationFlowLpm: openZonesFlowLpm(state.zones), nowMs: at }), wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: tariffSummary(state.tariff, at),
