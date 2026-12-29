@@ -1,4 +1,4 @@
-import { soilAssessment, energySplit } from '../lib/regras.mjs';
+import { soilAssessment } from '../lib/regras.mjs';
 import { deriveAlerts } from '../lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from '../lib/historico.mjs';
 import { seedEnergy, recordEnergy, estimateEnergy } from '../lib/consumo.mjs';
@@ -11,6 +11,7 @@ import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scena
 import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from '../lib/clima.mjs';
 import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from '../lib/vazamento.mjs';
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from '../lib/contator.mjs';
+import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from '../lib/tarifa.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -48,6 +49,7 @@ function freshState() {
   s.weather = freshWeather();
   s.leakDetector = freshLeakDetector();
   s.contactors = freshContactors();
+  s.tariff = freshTariff();
   return s;
 }
 if (!state) state = freshState();
@@ -70,9 +72,9 @@ function nextEvaluation(now) {
   }
   return best && { ...best, at: best.at.toISOString() };
 }
-// Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
-const TARIFF_RULES = { blocks: [{ start: '21:30', end: '06:00' }] };
-const insideTariffAt = (at) => energySplit(TARIFF_RULES, at, at + 1).insideMs === 1;
+// Janela tarifária configurável em até 3 blocos (lib/tarifa.mjs, pesquisa 04);
+// provisória 21h30–06h até Abner confirmar a tarifa real e salvar os blocos.
+const insideTariffAt = (at) => insideTariff(state.tariff, at);
 function agendaDecision() {
   const reasons = [];
   const modeReason = modeAgendaReason(state.operationMode);
@@ -94,15 +96,15 @@ function agendaDecision() {
   if (weather.veto) reasons.push(weather.reason);
   // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
   const insideTariff = insideTariffAt(at);
-  if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
+  if (!insideTariff) reasons.push(`fora da janela tarifária${state.tariff.provisional ? ' provisória' : ''} (${formatBlocks(state.tariff.blocks)})`);
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
   return { wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
-    tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
+    tariff: tariffSummary(state.tariff, at),
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
     rules: ['pular com chuva prevista ≥8 mm/24h (previsão fresca ≤6h; sem previsão ou vencida, agenda segue com alerta)', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
-      'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)',
+      `janela tarifária ${formatBlocks(state.tariff.blocks)}${state.tariff.provisional ? ' (provisória — confirmar tarifa real)' : ''} em até 3 blocos`,
       'modo chuva/férias suspende a irrigação; pausa geral bloqueia as duas bombas'] };
 }
 
@@ -175,6 +177,9 @@ function setPump(id, on, source = 'api', durationMin = null) {
     else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
     else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
+    if (on && !insideTariffAt(Date.now())) {
+      logEvent('tarifa', `${pump.label} ligada fora da janela tarifária (${formatBlocks(state.tariff.blocks)}) — energia sem desconto de irrigante`, source);
+    }
   }
   pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
   return { ok: true };
@@ -238,7 +243,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -265,6 +270,20 @@ export default function handler(req, res) {
       }
       logEvent('backup', `Backup importado: ${config.zones.length} zonas, ${config.schedules.length} programações`, body.source || 'api');
       return { body: { ok: true, zones: state.zones, schedules: state.schedules } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (path === 'tariff' && req.method === 'GET') return res.json({ tariff: tariffSummary(state.tariff) });
+  if (path === 'tariff' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'tariff', body, () => {
+      const { tariff, warnings, error } = parseTariffRequest(body);
+      if (error) return { status: 400, body: { error } };
+      state.tariff = tariff;
+      logEvent('tarifa', tariff.provisional
+        ? 'Janela tarifária voltou à provisória (21h30–06h)'
+        : `Janela tarifária salva: ${formatBlocks(tariff.blocks)}`, body.source || 'api');
+      return { body: { ok: true, tariff: tariffSummary(state.tariff), warnings } };
     });
     return res.status(r.status).json(r.body);
   }

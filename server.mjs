@@ -3,7 +3,7 @@
 // Na versão real, o estado abaixo vem do ESP32 via MQTT e os comandos
 // são publicados no tópico do dispositivo, em vez de alterar o objeto local.
 import http from 'node:http';
-import { soilAssessment, energySplit } from './lib/regras.mjs';
+import { soilAssessment } from './lib/regras.mjs';
 import { deriveAlerts } from './lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from './lib/historico.mjs';
 import { seedEnergy, recordEnergy, estimateEnergy } from './lib/consumo.mjs';
@@ -16,6 +16,7 @@ import { freshScenario, applyScenario, scenarioSummary, scenarioPumpBlock, scena
 import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } from './lib/clima.mjs';
 import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from './lib/vazamento.mjs';
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from './lib/contator.mjs';
+import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from './lib/tarifa.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -54,6 +55,7 @@ const freshState = () => {
   s.weather = freshWeather();
   s.leakDetector = freshLeakDetector();
   s.contactors = freshContactors();
+  s.tariff = freshTariff();
   return s;
 };
 let state = freshState();
@@ -78,9 +80,9 @@ function nextEvaluation(now) {
   }
   return best && { ...best, at: best.at.toISOString() };
 }
-// Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
-const TARIFF_RULES = { blocks: [{ start: '21:30', end: '06:00' }] };
-const insideTariffAt = (at) => energySplit(TARIFF_RULES, at, at + 1).insideMs === 1;
+// Janela tarifária configurável em até 3 blocos (lib/tarifa.mjs, pesquisa 04);
+// provisória 21h30–06h até Abner confirmar a tarifa real e salvar os blocos.
+const insideTariffAt = (at) => insideTariff(state.tariff, at);
 function agendaDecision() {
   const reasons = [];
   const modeReason = modeAgendaReason(state.operationMode);
@@ -102,15 +104,15 @@ function agendaDecision() {
   if (weather.veto) reasons.push(weather.reason);
   // Janela tarifária provisória em blocos (até 3, pesquisa 04); confirmar tarifa real.
   const insideTariff = insideTariffAt(at);
-  if (!insideTariff) reasons.push('fora da janela tarifária provisória (21h30–06h)');
+  if (!insideTariff) reasons.push(`fora da janela tarifária${state.tariff.provisional ? ' provisória' : ''} (${formatBlocks(state.tariff.blocks)})`);
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bahia' }));
   return { wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
-    tariff: { inside: insideTariff, blocks: TARIFF_RULES.blocks, provisional: true },
+    tariff: tariffSummary(state.tariff, at),
     evaluatedAt: now.toISOString(), nextEvaluation: nextEvaluation(now),
     rules: ['pular com chuva prevista ≥8 mm/24h (previsão fresca ≤6h; sem previsão ou vencida, agenda segue com alerta)', 'pular só com solo ≥55% nas duas profundidades (15/40 cm); sensor falho = alerta, agenda segue', 'bloquear com reservatório ≤15%',
-      'janela tarifária provisória 21h30–06h em blocos (confirmar tarifa real)',
+      `janela tarifária ${formatBlocks(state.tariff.blocks)}${state.tariff.provisional ? ' (provisória — confirmar tarifa real)' : ''} em até 3 blocos`,
       'modo chuva/férias suspende a irrigação; pausa geral bloqueia as duas bombas'] };
 }
 
@@ -184,6 +186,9 @@ function setPump(id, on, source = 'api', durationMin = null) {
     else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
     else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
+    if (on && !insideTariffAt(Date.now())) {
+      logEvent('tarifa', `${pump.label} ligada fora da janela tarifária (${formatBlocks(state.tariff.blocks)}) — energia sem desconto de irrigante`, source);
+    }
   }
   pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
   return { ok: true };
@@ -272,7 +277,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -297,6 +302,20 @@ const server = http.createServer(async (req, res) => {
       }
       logEvent('backup', `Backup importado: ${config.zones.length} zonas, ${config.schedules.length} programações`, body.source || 'api');
       return { body: { ok: true, zones: state.zones, schedules: state.schedules } };
+    });
+    return send(res, r.status, r.body);
+  }
+  if (route === '/api/tariff' && req.method === 'GET') return send(res, 200, { tariff: tariffSummary(state.tariff) });
+  if (route === '/api/tariff' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'tariff', body, () => {
+      const { tariff, warnings, error } = parseTariffRequest(body);
+      if (error) return { status: 400, body: { error } };
+      state.tariff = tariff;
+      logEvent('tarifa', tariff.provisional
+        ? 'Janela tarifária voltou à provisória (21h30–06h)'
+        : `Janela tarifária salva: ${formatBlocks(tariff.blocks)}`, body.source || 'api');
+      return { body: { ok: true, tariff: tariffSummary(state.tariff), warnings } };
     });
     return send(res, r.status, r.body);
   }
@@ -453,7 +472,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

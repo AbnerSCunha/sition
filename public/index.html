@@ -354,7 +354,17 @@
       <div class="chips"><button class="chip" data-key="report-csv" onclick="location.href='/api/report/weekly.csv'">⬇️ Relatório CSV</button></div></section>
 <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
       <div id="energy"><div class="event">Calculando consumo…</div></div>
-      <div class="hist-stats" id="energyNote"></div></section>
+      <div class="hist-stats" id="energyNote"></div>
+      <div class="advice" id="tariffBox" role="status" aria-live="polite">Janela tarifária: carregando…</div>
+      <details class="zone-edit" id="tariffEdit" ontoggle="tariffEditing = this.open">
+        <summary>✏️ Editar janela tarifária (até 3 blocos)</summary>
+        <div class="zone-form" id="tariffForm"></div>
+        <div class="zone-actions">
+          <button class="chip" data-key="tariff-save" onclick="saveTariff()">💾 Salvar janela</button>
+          <button class="chip" data-key="tariff-reset" onclick="resetTariff()">↩️ Voltar à provisória 21h30–06h</button>
+        </div>
+        <div class="hist-stats"><span>Bloco em branco é ignorado. O desconto de irrigante vale 8h30/dia em até 3 blocos, fora do horário de ponta (17h–21h30) — passar disso gera aviso, não bloqueio. Confirmar os blocos na conta de luz do sítio.</span></div>
+      </details></section>
   </div>
   <div class="grid page" id="page-seguranca" data-page="seguranca" role="region" aria-label="Segurança e proteções">
 <section class="card"><h2>🔔 Alertas</h2><div id="alerts" role="status" aria-live="polite"><div class="event">Nenhum alerta agora. ✅</div></div></section>
@@ -622,6 +632,47 @@ function renderEnergy(s){
     + `<span>Faixa: mínimo com desconto de irrigante de ${e.irrigantDiscountPercent}% na janela, máximo sem desconto. Tarifa ilustrativa de ${brl(e.pricePerKwhBrl)}/kWh e poço a 1,1 kW presumido — confirmar na conta de luz e na placa do motor.</span>`;
 }
 
+let tariffEditing = false, tariffSig = '';
+async function saveTariff(){
+  const blocks = [0,1,2].map(i => ({
+    start: document.querySelector(`[data-tariff-field="${i}:start"]`)?.value || '',
+    end: document.querySelector(`[data-tariff-field="${i}:end"]`)?.value || '',
+  })).filter(b => b.start && b.end);
+  const r = await api('/api/tariff', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({blocks, source:'site'})});
+  $('tariffBox').textContent = r.ok
+    ? '✅ Janela salva: ' + r.tariff.label + '.' + (r.warnings?.length ? ' ⚠️ ' + r.warnings.join(' ') : '')
+    : 'Não salvou: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ tariffSig = ''; document.getElementById('tariffEdit').open = false; }
+  refresh(); }
+async function resetTariff(){
+  const r = await api('/api/tariff', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({reset:true, source:'site'})});
+  $('tariffBox').textContent = r.ok ? '↩️ Janela provisória restaurada: ' + r.tariff.label + '.'
+    : 'Não restaurou: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ tariffSig = ''; document.getElementById('tariffEdit').open = false; }
+  refresh(); }
+function renderTariff(s){
+  const t = s.tariff;
+  if (!t || !t.blocks) return;
+  const next = t.nextChangeAt ? new Date(t.nextChangeAt).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}) : null;
+  if (!tariffEditing){
+    $('tariffBox').textContent = (t.inside ? '🟢 Dentro da janela tarifária ' : '🟡 Fora da janela tarifária ')
+      + t.label + (t.provisional ? ' (provisória — confirmar na conta de luz)' : '')
+      + (next ? (t.inside ? ' · fecha às ' + next : ' · abre às ' + next) : '')
+      + (t.warnings?.length ? ' ⚠️ ' + t.warnings.join(' ') : '');
+  }
+  const sig = JSON.stringify(t.blocks);
+  if (!tariffEditing && sig !== tariffSig){
+    tariffSig = sig;
+    $('tariffForm').innerHTML = [0,1,2].map(i => {
+      const b = t.blocks[i] || {start:'', end:''};
+      return `<label>Bloco ${i+1} · início<input type="time" data-tariff-field="${i}:start" value="${b.start}"></label>`
+        + `<label>Bloco ${i+1} · fim<input type="time" data-tariff-field="${i}:end" value="${b.end}"></label>`;
+    }).join('');
+  }
+}
+
 function renderWaterWeek(s){
   const r = s.waterReport;
   if (!r || !r.zones){ $('waterWeek').innerHTML = '<div class="event">Relatório indisponível.</div>'; return; }
@@ -739,7 +790,7 @@ async function refresh(){
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
   renderHistory(s);
-  renderEnergy(s);
+  renderEnergy(s); renderTariff(s);
   renderWaterWeek(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
