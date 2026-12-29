@@ -444,6 +444,10 @@
         <button class="chip" data-key="fw-ota" onclick="setFirmwareSim('ota-check')">⬆️ Verificar OTA</button>
       </div>
       <div class="hist-stats"><span>Sem internet a agenda segue pela NVS/RTC e as proteções locais valem. Watchdog/retorno de energia desligam tudo no boot — nada religa sozinho. OTA só manual, parado e online.</span></div></section>
+<section class="card"><h2>🧭 Checklist de campo</h2>
+      <div class="advice" id="fieldBox" role="status" aria-live="polite" style="margin-top:0">Medições que destravam o dimensionamento real — para passar com seu pai no sítio.</div>
+      <div id="fieldList"><div class="event">Carregando checklist…</div></div>
+      <div class="hist-stats"><span>Anote só a medição (ex.: "In 7,5 A · FS 1,15"). Documento, número de conta e senha nunca entram aqui. Item completo destrava a compra/dimensionamento correspondente — nada é dimensionado no chute.</span></div></section>
 <section class="card"><h2>💾 Backup e exportação</h2>
       <div class="chips">
         <button class="chip" data-key="backup-json" onclick="downloadBackup()">⬇️ Backup JSON</button>
@@ -639,6 +643,36 @@ async function deleteCameraUi(id, label){
     body: cmd({source:'site'})});
   $('cameraBox').textContent = r.ok ? 'Ponto excluído: ' + label + '.' : 'Não excluiu: ' + (r.error || 'erro desconhecido');
   if (r.ok) camerasSig = '';
+  refresh(); }
+
+let fieldSig = '';
+const FIELD_STATUS = {pendente:'⏳ pendente', coletado:'✅ coletado', 'nao-aplica':'➖ não se aplica'};
+function renderField(s){
+  const items = s.fieldChecklist || [];
+  const sig = JSON.stringify(items);
+  if (sig === fieldSig) return;
+  // Não apagar o que está sendo digitado num item.
+  if (document.activeElement && document.activeElement.id && document.activeElement.id.startsWith('field-')) return;
+  fieldSig = sig;
+  const sum = s.fieldSummary;
+  if (sum) $('fieldBox').textContent = sum.pending === 0
+    ? '✅ Checklist completo (' + sum.done + '/' + sum.total + ') — dá para fechar dimensionamento, sensor, tarifa, outorga e rede.'
+    : '🧭 ' + sum.done + '/' + sum.total + ' coletados (' + sum.percent + '%). Próximo: ' + (sum.nextPending || '—') + '.';
+  $('fieldList').innerHTML = items.map(i => `<div class="row"><div><b>${esc(i.label)}</b>
+    <small>${FIELD_STATUS[i.status] || esc(i.status)}${i.value ? ' · ' + esc(i.value) : ''} · destrava: ${esc(i.unlocks)}</small></div>
+    <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <input id="field-${i.id}" maxlength="120" placeholder="valor medido" aria-label="Valor de ${esc(i.label)}" style="max-width:150px">
+      <button class="chip" data-key="field-ok-${i.id}" onclick="saveField('${i.id}','coletado')">✅ Coletado</button>
+      <button class="chip" data-key="field-na-${i.id}" onclick="saveField('${i.id}','nao-aplica')">➖ Não se aplica</button>
+    </span></div>`).join('');
+}
+async function saveField(id, status){
+  const value = ($('field-' + id).value || '').trim();
+  const r = await api('/api/field/' + id, {method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: cmd({status, value, source:'site'})});
+  $('fieldBox').textContent = r.ok ? '✅ Salvo: ' + r.item.label + ' → ' + r.item.status + '.'
+    : 'Não salvou: ' + (r.error || 'erro desconhecido');
+  if (r.ok) fieldSig = '';
   refresh(); }
 
 function renderHistory(s){
@@ -867,7 +901,7 @@ async function refresh(){
       + ' · watchdog ' + f.watchdog.resets + ' reset(s) · OTA ' + (f.otaAllowedNow ? 'liberado (manual)' : 'bloqueado agora') + '.';
   }
   renderHistory(s);
-  renderEnergy(s); renderTariff(s); renderCameras(s);
+  renderEnergy(s); renderTariff(s); renderCameras(s); renderField(s);
   renderWaterWeek(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
