@@ -354,6 +354,20 @@
       <div id="waterWeek"><div class="event">Calculando a semana…</div></div>
       <div class="hist-stats" id="waterWeekNote"></div>
       <div class="chips"><button class="chip" data-key="report-csv" onclick="location.href='/api/report/weekly.csv'">⬇️ Relatório CSV</button></div></section>
+<section class="card"><h2>🕳️ Captação do poço <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
+      <div id="wellCapture"><div class="event">Calculando a captação…</div></div>
+      <div class="hist-stats" id="wellCaptureNote"></div>
+      <div class="advice" id="wellCaptureBox" role="status" aria-live="polite">Sem vazão medida, só o tempo de bomba é registrado — nenhum litro é inventado.</div>
+      <details class="zone-edit" id="wellCaptureEdit" ontoggle="wellCaptureEditing = this.open">
+        <summary>✏️ Informar vazão e limites da outorga</summary>
+        <div class="zone-form">
+          <label>Vazão medida (L/s)<input id="wcFlow" type="number" min="0.01" max="20" step="0.01" placeholder="balde cronometrado"></label>
+          <label>Limite diário (L)<input id="wcDaily" type="number" min="100" max="1000000" step="1" placeholder="do ato, se houver"></label>
+          <label>Limite mensal (L)<input id="wcMonthly" type="number" min="100" max="1000000" step="1" placeholder="do ato, se houver"></label>
+        </div>
+        <div class="zone-actions"><button class="chip" data-key="well-capture-save" onclick="saveWellCapture()">💾 Salvar captação</button></div>
+        <div class="hist-stats"><span>Campo em branco limpa o valor. Limite só vale se vier do ato de outorga/dispensa; a referência de dispensa de 0,5 L/s (pesquisa 08) é só para conferir no INEMA, não garante dispensa.</span></div>
+      </details></section>
 <section class="card"><h2>⚡ Energia e custo · hoje <span style="text-transform:none;letter-spacing:0">(estimado)</span></h2>
       <div id="energy"><div class="event">Calculando consumo…</div></div>
       <div class="hist-stats" id="energyNote"></div>
@@ -791,6 +805,50 @@ function renderWaterWeek(s){
     + `<span>Planejado pelas programações: <b>${num(r.totals.plannedNext7Liters)} L</b> nos próximos 7 dias. Volume estimado por minutos × vazão cadastrada de cada zona.</span>`;
 }
 
+let wellCaptureEditing = false, wellCaptureSig = '';
+async function saveWellCapture(){
+  const val = id => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+  const r = await api('/api/well-capture', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: cmd({flowLitersPerSecond: val('wcFlow'), dailyLimitLiters: val('wcDaily'),
+      monthlyLimitLiters: val('wcMonthly'), source:'site'})});
+  $('wellCaptureBox').textContent = r.ok ? '✅ Captação salva.' : 'Não salvou: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ wellCaptureSig = ''; document.getElementById('wellCaptureEdit').open = false; }
+  refresh(); }
+function renderWellCapture(s){
+  const c = s.wellCapture;
+  if (!c || !c.today){ $('wellCapture').innerHTML = '<div class="event">Captação indisponível.</div>'; return; }
+  const num = v => Math.round(v).toLocaleString('pt-BR');
+  const row = (label, p) => {
+    const detail = p.litersEstimate === null
+      ? num(p.runtimeMin) + ' min de bomba · volume aguarda a vazão medida'
+      : num(p.runtimeMin) + ' min de bomba' + (p.limitLiters
+        ? ' · ' + p.percentOfLimit + '% do limite de ' + num(p.limitLiters) + ' L · restam ' + num(p.remainingLiters) + ' L'
+        : ' · sem limite informado');
+    const icon = p.status === 'excedido' ? '🔴' : p.status === 'atencao' ? '🟡' : '🟢';
+    return `<div class="row"><div><b>${icon} ${label}</b><small>${detail}</small>`
+      + (p.percentOfLimit !== null ? `<div class="bar"><i style="width:${Math.min(100, p.percentOfLimit)}%"></i></div>` : '')
+      + `</div><span class="src" style="font-size:13px">${p.litersEstimate === null ? '—' : num(p.litersEstimate) + ' L'}</span></div>`;
+  };
+  $('wellCapture').innerHTML = row('Hoje', c.today) + row('Este mês', c.month);
+  $('wellCaptureNote').innerHTML = '<span>' + esc(c.note) + '</span>'
+    + (c.flowLitersPerSecond ? `<span>Vazão informada <b>${c.flowLitersPerSecond.toLocaleString('pt-BR')} L/s</b> (${c.flowLitersPerMinute.toLocaleString('pt-BR')} L/min)`
+      + (c.aboveDispensaReference ? ' — acima da referência de dispensa de 0,5 L/s: conferir outorga/cadastro no INEMA.' : ' — dentro da referência de dispensa de 0,5 L/s; cadastro segue obrigatório, conferir no INEMA.') + '</span>' : '');
+  if (!wellCaptureEditing){
+    $('wellCaptureBox').textContent = c.status === 'sem-vazao'
+      ? '🟡 Sem vazão medida, só o tempo de bomba é registrado — medir com balde cronometrado (checklist de campo).'
+      : c.status === 'excedido' ? '🔴 Captação estimada acima do limite informado — conferir o ato e a vazão.'
+      : c.status === 'atencao' ? '🟡 Captação estimada perto do limite informado.'
+      : '🟢 Captação estimada dentro do informado.';
+    const sig = JSON.stringify([c.flowLitersPerSecond, c.today.limitLiters, c.month.limitLiters]);
+    if (sig !== wellCaptureSig){
+      wellCaptureSig = sig;
+      $('wcFlow').value = c.flowLitersPerSecond ?? '';
+      $('wcDaily').value = c.today.limitLiters ?? '';
+      $('wcMonthly').value = c.month.limitLiters ?? '';
+    }
+  }
+}
+
 let lastOk = null;
 async function refresh(){
   const focusKey = document.activeElement?.dataset?.key;
@@ -902,7 +960,7 @@ async function refresh(){
   }
   renderHistory(s);
   renderEnergy(s); renderTariff(s); renderCameras(s); renderField(s);
-  renderWaterWeek(s);
+  renderWaterWeek(s); renderWellCapture(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
     <div class="time">${sc.time}</div>

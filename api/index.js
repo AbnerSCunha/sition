@@ -15,6 +15,7 @@ import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlo
 import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary } from '../lib/cameras.mjs';
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from '../lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from '../lib/campo.mjs';
+import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from '../lib/captacao.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -56,6 +57,7 @@ function freshState() {
   s.cameras = freshCameras();
   s.firmwareState = freshFirmware();
   s.fieldChecklist = freshFieldChecklist();
+  s.wellCapture = freshWellCapture();
   return s;
 }
 if (!state) state = freshState();
@@ -205,6 +207,7 @@ function advance() {
     // 1 passo = 1 min simulado: contabiliza energia na janela tarifária atual.
     recordEnergy(state.energy, pumps, 1, insideTariffAt(now));
     recordWater(state.waterWeek, state.zones, pumps.irrigation.on, 1, now);
+    recordWellCapture(state.wellCapture, pumps.well.on, 1, now);
     if (pumps.well.on && !tick.freezeLevel) tank.levelPercent = Math.min(100, tank.levelPercent + 0.35);
     if (pumps.irrigation.on) {
       if (!tick.freezeLevel) tank.levelPercent = Math.max(0, tank.levelPercent - 0.22);
@@ -249,7 +252,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), wellCapture: wellCaptureSummary(state.wellCapture), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -342,6 +345,21 @@ export default function handler(req, res) {
       if (result.error) return { status: result.status, body: { error: result.error } };
       logEvent('camera', `Ponto de câmera excluído: ${result.camera.label}`, body.source || 'api');
       return { body: { ok: true, camera: result.camera } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+
+  if (path === 'well-capture' && req.method === 'GET') return res.json({ wellCapture: wellCaptureSummary(state.wellCapture) });
+  if (path === 'well-capture' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'well-capture', body, () => {
+      const { config, error } = parseWellCaptureRequest(body, state.wellCapture.config);
+      if (error) return { status: 400, body: { error } };
+      state.wellCapture.config = config;
+      logEvent('captacao', config.flowLitersPerSecond
+        ? `Captação do poço configurada: vazão ${config.flowLitersPerSecond} L/s`
+        : 'Captação do poço sem vazão informada — só o tempo de bomba é registrado', body.source || 'api');
+      return { body: { ok: true, wellCapture: wellCaptureSummary(state.wellCapture) } };
     });
     return res.status(r.status).json(r.body);
   }
