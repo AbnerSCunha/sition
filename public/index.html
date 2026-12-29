@@ -462,6 +462,10 @@
       <div class="advice" id="fieldBox" role="status" aria-live="polite" style="margin-top:0">Medições que destravam o dimensionamento real — para passar com seu pai no sítio.</div>
       <div id="fieldList"><div class="event">Carregando checklist…</div></div>
       <div class="hist-stats"><span>Anote só a medição (ex.: "In 7,5 A · FS 1,15"). Documento, número de conta e senha nunca entram aqui. Item completo destrava a compra/dimensionamento correspondente — nada é dimensionado no chute.</span></div></section>
+<section class="card"><h2>🧰 Manutenção preventiva</h2>
+      <div class="advice" id="maintenanceBox" role="status" aria-live="polite" style="margin-top:0">Verificações que mantêm DPS, DR, boias e terra vivos — registrar aqui depois de fazer.</div>
+      <div id="maintenanceList"><div class="event">Carregando manutenção…</div></div>
+      <div class="hist-stats"><span>Registrar é só registro: não liga bomba nem rearma proteção. Item sem registro não tem vencimento inventado — o prazo conta a partir da data feita. Anual também vale após raio próximo.</span></div></section>
 <section class="card"><h2>💾 Backup e exportação</h2>
       <div class="chips">
         <button class="chip" data-key="backup-json" onclick="downloadBackup()">⬇️ Backup JSON</button>
@@ -687,6 +691,34 @@ async function saveField(id, status){
   $('fieldBox').textContent = r.ok ? '✅ Salvo: ' + r.item.label + ' → ' + r.item.status + '.'
     : 'Não salvou: ' + (r.error || 'erro desconhecido');
   if (r.ok) fieldSig = '';
+  refresh(); }
+
+let maintenanceSig = '';
+const MAINT_STATUS = {ok:'✅ em dia', 'vence-em-breve':'⏰ vence em breve', vencida:'⚠️ vencida', 'sem-registro':'⏳ sem registro'};
+const fmtDate = k => k ? k.split('-').reverse().join('/') : '—';
+function renderMaintenance(s){
+  const items = s.maintenance || [];
+  const sig = JSON.stringify(items);
+  if (sig === maintenanceSig) return;
+  maintenanceSig = sig;
+  const sum = s.maintenanceSummary;
+  if (sum) $('maintenanceBox').textContent = sum.overdue.length
+    ? '⚠️ Vencida: ' + sum.overdue.join('; ') + '.'
+    : sum.dueSoon.length ? '⏰ Vencendo em até 7 dias: ' + sum.dueSoon.join('; ') + '.'
+    : sum.unregistered ? '🧰 ' + sum.registered + '/' + sum.total + ' com registro. Sem registro não tem vencimento inventado — marque ✅ Feito quando verificar.'
+    : '✅ Manutenção em dia (' + sum.total + '/' + sum.total + ')' + (sum.nextDue ? ' — próxima: ' + sum.nextDue.label + ' em ' + fmtDate(sum.nextDue.at) + '.' : '.');
+  $('maintenanceList').innerHTML = items.map(i => `<div class="row"><div><b>${esc(i.label)}</b>
+    <small>${MAINT_STATUS[i.status] || esc(i.status)} · ${esc(i.cadenceLabel)}${i.lastDoneAt ? ' · feita em ' + fmtDate(i.lastDoneAt) + ' · próxima ' + fmtDate(i.nextDueAt) : ''}${i.note ? ' · ' + esc(i.note) : ''} · ${esc(i.why)}</small></div>
+    <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <button class="chip" data-key="maint-done-${i.id}" onclick="saveMaintenance('${i.id}')">✅ Feito hoje</button>
+    </span></div>`).join('');
+}
+async function saveMaintenance(id){
+  const r = await api('/api/maintenance/' + id, {method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: cmd({done:true, source:'site'})});
+  $('maintenanceBox').textContent = r.ok ? '✅ Registrado: ' + r.item.label + ' — próxima em ' + fmtDate(r.item.nextDueAt) + '.'
+    : 'Não registrou: ' + (r.error || 'erro desconhecido');
+  if (r.ok) maintenanceSig = '';
   refresh(); }
 
 function renderHistory(s){
@@ -959,7 +991,7 @@ async function refresh(){
       + ' · watchdog ' + f.watchdog.resets + ' reset(s) · OTA ' + (f.otaAllowedNow ? 'liberado (manual)' : 'bloqueado agora') + '.';
   }
   renderHistory(s);
-  renderEnergy(s); renderTariff(s); renderCameras(s); renderField(s);
+  renderEnergy(s); renderTariff(s); renderCameras(s); renderField(s); renderMaintenance(s);
   renderWaterWeek(s); renderWellCapture(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">

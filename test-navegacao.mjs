@@ -20,12 +20,12 @@ assert.ok(html.includes('id="alertsSummary"'), 'resumo de alertas no controle');
 // Nenhum cartão some na reorganização (17 originais + resumo de alertas
 // + câmeras, placeholder da pesquisa 10).
 const cards = (html.match(/<section class="card/g) || []).length;
-assert.equal(cards, 22, `22 cartões (17 + resumo + câmeras + firmware + checklist de campo + captação do poço), achei ${cards}`);
+assert.equal(cards, 23, `23 cartões (17 + resumo + câmeras + firmware + checklist de campo + captação do poço + manutenção preventiva), achei ${cards}`);
 for (const title of ['Clima no sítio', 'Reservatório', 'Bombas', 'Solo e vazão',
   'Setores do pomar', 'Programações', 'Modo de operação', 'Simulador de cenários',
   'Detecção de vazamento', 'Contatores e proteções', 'Alertas', 'Energia e custo',
   'Água da semana', 'Proteções ativas', 'Histórico', 'Backup e exportação',
-  'Últimos acontecimentos', 'Câmeras', 'Checklist de campo']) {
+  'Últimos acontecimentos', 'Câmeras', 'Checklist de campo', 'Manutenção preventiva']) {
   assert.ok(html.includes(title), `cartão "${title}" presente`);
 }
 console.log('test-navegacao: ok');

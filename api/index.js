@@ -16,6 +16,7 @@ import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary }
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from '../lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from '../lib/campo.mjs';
 import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from '../lib/captacao.mjs';
+import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from '../lib/manutencao.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -58,6 +59,7 @@ function freshState() {
   s.firmwareState = freshFirmware();
   s.fieldChecklist = freshFieldChecklist();
   s.wellCapture = freshWellCapture();
+  s.maintenance = freshMaintenance();
   return s;
 }
 if (!state) state = freshState();
@@ -252,7 +254,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), wellCapture: wellCaptureSummary(state.wellCapture), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummary(state.maintenance), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -360,6 +362,21 @@ export default function handler(req, res) {
         ? `Captação do poço configurada: vazão ${config.flowLitersPerSecond} L/s`
         : 'Captação do poço sem vazão informada — só o tempo de bomba é registrado', body.source || 'api');
       return { body: { ok: true, wellCapture: wellCaptureSummary(state.wellCapture) } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+
+  if (path === 'maintenance' && req.method === 'GET') return res.json({ maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummary(state.maintenance) });
+  const maintenanceMatch = path.match(/^maintenance\/([\w-]+)$/);
+  if (maintenanceMatch && req.method === 'PATCH') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, `maintenance/${maintenanceMatch[1]}/edit`, body, () => {
+      const result = updateMaintenance(state, maintenanceMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('manutencao', result.item.lastDoneAt
+        ? `Manutenção registrada: ${result.item.label} (feita em ${result.item.lastDoneAt})`
+        : `Registro de manutenção apagado: ${result.item.label}`, body.source || 'api');
+      return { body: { ok: true, item: result.item, maintenanceSummary: maintenanceSummary(state.maintenance) } };
     });
     return res.status(r.status).json(r.body);
   }

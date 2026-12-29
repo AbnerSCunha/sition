@@ -21,6 +21,7 @@ import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary }
 import { freshFirmware, parseFirmwareSimRequest, applyFirmwareEvent, firmwareSummary } from './lib/firmware.mjs';
 import { freshFieldChecklist, updateFieldItem, fieldChecklistView, fieldSummary } from './lib/campo.mjs';
 import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptureSummary } from './lib/captacao.mjs';
+import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from './lib/manutencao.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -64,6 +65,7 @@ const freshState = () => {
   s.firmwareState = freshFirmware();
   s.fieldChecklist = freshFieldChecklist();
   s.wellCapture = freshWellCapture();
+  s.maintenance = freshMaintenance();
   return s;
 };
 let state = freshState();
@@ -286,7 +288,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), wellCapture: wellCaptureSummary(state.wellCapture), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummary(state.maintenance), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -406,6 +408,21 @@ const server = http.createServer(async (req, res) => {
         ? `Captação do poço configurada: vazão ${config.flowLitersPerSecond} L/s`
         : 'Captação do poço sem vazão informada — só o tempo de bomba é registrado', body.source || 'api');
       return { body: { ok: true, wellCapture: wellCaptureSummary(state.wellCapture) } };
+    });
+    return send(res, r.status, r.body);
+  }
+
+  if (route === '/api/maintenance' && req.method === 'GET') return send(res, 200, { maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummary(state.maintenance) });
+  const maintenanceMatch = route.match(/^\/api\/maintenance\/([\w-]+)$/);
+  if (maintenanceMatch && req.method === 'PATCH') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `maintenance/${maintenanceMatch[1]}/edit`, body, () => {
+      const result = updateMaintenance(state, maintenanceMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('manutencao', result.item.lastDoneAt
+        ? `Manutenção registrada: ${result.item.label} (feita em ${result.item.lastDoneAt})`
+        : `Registro de manutenção apagado: ${result.item.label}`, body.source || 'api');
+      return { body: { ok: true, item: result.item, maintenanceSummary: maintenanceSummary(state.maintenance) } };
     });
     return send(res, r.status, r.body);
   }
@@ -563,7 +580,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET/POST /api/cameras', 'PATCH/DELETE /api/cameras/:id', 'GET/POST /api/well-capture', 'GET /api/field', 'PATCH /api/field/:id', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/firmware', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET/POST /api/cameras', 'PATCH/DELETE /api/cameras/:id', 'GET/POST /api/well-capture', 'GET /api/field', 'PATCH /api/field/:id', 'GET /api/maintenance', 'PATCH /api/maintenance/:id', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/firmware', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

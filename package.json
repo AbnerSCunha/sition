@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs && node test-regras.mjs && node test-alertas.mjs && node test-historico.mjs && node test-consumo.mjs && node test-modos.mjs && node test-comandos.mjs && node test-backup.mjs && node test-zonas.mjs && node test-relatorio.mjs && node test-cenarios.mjs && node test-clima.mjs && node test-tema.mjs && node test-vazamento.mjs && node test-contator.mjs && node test-navegacao.mjs && node test-tarifa.mjs && node test-cameras.mjs && node test-firmware.mjs && node test-campo.mjs && node test-captacao.mjs"
+    "test": "node test.mjs && node test-regras.mjs && node test-alertas.mjs && node test-historico.mjs && node test-consumo.mjs && node test-modos.mjs && node test-comandos.mjs && node test-backup.mjs && node test-zonas.mjs && node test-relatorio.mjs && node test-cenarios.mjs && node test-clima.mjs && node test-tema.mjs && node test-vazamento.mjs && node test-contator.mjs && node test-navegacao.mjs && node test-tarifa.mjs && node test-cameras.mjs && node test-firmware.mjs && node test-campo.mjs && node test-captacao.mjs && node test-manutencao.mjs"
   },
   "type": "module",
   "version": "0.1.0"
