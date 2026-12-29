@@ -24,6 +24,7 @@ import { freshWellCapture, recordWellCapture, parseWellCaptureRequest, wellCaptu
 import { tankRecharge } from './lib/recarga.mjs';
 import { tankAutonomy } from './lib/autonomia.mjs';
 import { plan48h } from './lib/plano.mjs';
+import { scheduleHealth } from './lib/conflitos.mjs';
 import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from './lib/manutencao.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -123,7 +124,8 @@ function agendaDecision() {
     blockers: { modeReason, modeUntil: state.operationMode.until, scenarioBlock,
       tankLow: state.tank.levelPercent <= 15, soilVeto: soil.veto,
       weatherVeto: weather.veto, weatherReason: weather.reason } });
-  return { plan48h: plan, autonomy: tankAutonomy({ tank: state.tank, plan,
+  return { scheduleHealth: scheduleHealth({ schedules: state.schedules, zones: state.zones,
+      maxRuntimeMin: state.pumps.irrigation.maxRuntimeMin }), plan48h: plan, autonomy: tankAutonomy({ tank: state.tank, plan,
       plannedNext7Liters: weeklyReport(state.waterWeek, state.zones, state.schedules, at).totals.plannedNext7Liters }),
     recharge: tankRecharge({ tank: state.tank, wellPump: state.pumps.well,
       flowLitersPerSecond: state.wellCapture.config.flowLitersPerSecond,

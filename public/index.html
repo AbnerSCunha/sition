@@ -340,7 +340,7 @@
       <div class="chips"><button class="chip" data-key="goto-seguranca" onclick="showPage('seguranca')">Ver alertas e proteções →</button></div></section>
   </div>
   <div class="grid page" id="page-agenda" data-page="agenda" role="region" aria-label="Agenda e decisão inteligente">
-<section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div><div id="planoBox" style="margin-top:12px"></div></section>
+<section class="card"><h2>🗓️ Programações</h2><div id="schedules"></div><div class="advice" id="agendaBox" style="margin-top:14px" role="status" aria-live="polite"></div><div id="planoBox" style="margin-top:12px"></div><div id="conflitosBox" style="margin-top:12px"></div></section>
   </div>
   <div class="grid page" id="page-agua" data-page="agua" role="region" aria-label="Água, solo, histórico e custo">
 <section class="card full"><h2>📈 Histórico · últimas 24h <span style="text-transform:none;letter-spacing:0">(simulado)</span></h2>
@@ -972,6 +972,15 @@ async function refresh(){
       ? '✅ Agenda inteligente: condições ok para a próxima rega programada.'
       : '⏸️ Agenda inteligente seguraria a rega agora: ' + s.agenda.reasons.join('; ') + '.') + nxTxt
       + (s.agenda.alerts && s.agenda.alerts.length ? ' ⚠️ ' + s.agenda.alerts.join(' ') : '');
+    const health = s.agenda.scheduleHealth;
+    if (health){
+      const peak = health.peakSimultaneous;
+      let html = '<strong>Conflitos de programação</strong>';
+      if (health.status === 'ok') html += '<div class="event">✅ Nenhum conflito nas ' + health.enabledCount + ' programações ativas.</div>';
+      else html += health.issues.map(i => '<div class="event">' + (i.severity === 'alta' ? '⛔' : '⚠️') + ' ' + esc(i.message) + '</div>').join('');
+      if (peak && peak.simultaneousZones > 1) html += '<div class="event">💧 Vazão simultânea máxima: ' + peak.flowLpm.toLocaleString('pt-BR') + ' L/min (' + esc(peak.zones.join(' + ')) + ', ' + peak.day + ' ' + peak.time + ') — conferir se a bomba de irrigação (ainda não comprada) e a tubulação aguentam.</div>';
+      $('conflitosBox').innerHTML = html;
+    }
     const plan = s.agenda.plan48h;
     if (plan){
       const ico = { prevista:'✅', segurada:'⏸️', 'fora-da-janela':'⚡' };
