@@ -12,6 +12,7 @@ import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } 
 import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from '../lib/vazamento.mjs';
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from '../lib/contator.mjs';
 import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from '../lib/tarifa.mjs';
+import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary } from '../lib/cameras.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -50,6 +51,7 @@ function freshState() {
   s.leakDetector = freshLeakDetector();
   s.contactors = freshContactors();
   s.tariff = freshTariff();
+  s.cameras = freshCameras();
   return s;
 }
 if (!state) state = freshState();
@@ -243,7 +245,7 @@ export default function handler(req, res) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (path === 'status' && req.method === 'GET') return res.json({ ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {
@@ -307,6 +309,39 @@ export default function handler(req, res) {
     });
     return res.status(r.status).json(r.body);
   }
+  if (path === 'cameras' && req.method === 'GET') return res.json({ cameras: state.cameras, cameraSummary: cameraSummary(state.cameras) });
+  if (path === 'cameras' && req.method === 'POST') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, 'cameras/create', body, () => {
+      const result = createCamera(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera cadastrado: ${result.camera.label} (${result.camera.status})`, body.source || 'api');
+      return { status: 201, body: { ok: true, camera: result.camera } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  const cameraMatch = path.match(/^cameras\/([\w-]+)$/);
+  if (cameraMatch && req.method === 'PATCH') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/edit`, body, () => {
+      const result = updateCamera(state, cameraMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera editado: ${result.camera.label} (${result.camera.status})`, body.source || 'api');
+      return { body: { ok: true, camera: result.camera } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+  if (cameraMatch && req.method === 'DELETE') {
+    const body = req.body || {};
+    const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/delete`, body, () => {
+      const result = deleteCamera(state, cameraMatch[1]);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera excluído: ${result.camera.label}`, body.source || 'api');
+      return { body: { ok: true, camera: result.camera } };
+    });
+    return res.status(r.status).json(r.body);
+  }
+
   if (path === 'zones' && req.method === 'GET') return res.json({ zones: state.zones });
   if (path === 'zones' && req.method === 'POST') {
     const body = req.body || {};

@@ -17,6 +17,7 @@ import { freshWeather, parseWeatherRequest, weatherAssessment, weatherSummary } 
 import { freshLeakDetector, evaluateLeak, leakSummary, parseFlowSimRequest } from './lib/vazamento.mjs';
 import { freshContactors, evaluateContactors, contactorSummary, contactorStartBlock, parseContactorSimRequest } from './lib/contator.mjs';
 import { freshTariff, parseTariffRequest, tariffSummary, insideTariff, formatBlocks } from './lib/tarifa.mjs';
+import { freshCameras, createCamera, updateCamera, deleteCamera, cameraSummary } from './lib/cameras.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -56,6 +57,7 @@ const freshState = () => {
   s.leakDetector = freshLeakDetector();
   s.contactors = freshContactors();
   s.tariff = freshTariff();
+  s.cameras = freshCameras();
   return s;
 };
 let state = freshState();
@@ -277,7 +279,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
 
-  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
+  if (route === '/api/status' && req.method === 'GET') return send(res, 200, { ...state, agenda: agendaDecision(), alerts: deriveAlerts(state), mode: modeSummary(state.operationMode), scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) });
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
@@ -336,6 +338,39 @@ const server = http.createServer(async (req, res) => {
       if (body.mode) state.pumps[pumpMatch[1]].mode = body.mode;
       const result = setPump(pumpMatch[1], body.on, body.source || 'api', body.durationMin || null);
       return result.error ? { status: result.status, body: result } : { body: { ok: true, pump: state.pumps[pumpMatch[1]] } };
+    });
+    return send(res, r.status, r.body);
+  }
+
+  if (route === '/api/cameras' && req.method === 'GET') return send(res, 200, { cameras: state.cameras, cameraSummary: cameraSummary(state.cameras) });
+  if (route === '/api/cameras' && req.method === 'POST') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, 'cameras/create', body, () => {
+      const result = createCamera(state, body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera cadastrado: ${result.camera.label} (${result.camera.status})`, body.source || 'api');
+      return { status: 201, body: { ok: true, camera: result.camera } };
+    });
+    return send(res, r.status, r.body);
+  }
+  const cameraMatch = route.match(/^\/api\/cameras\/([\w-]+)$/);
+  if (cameraMatch && req.method === 'PATCH') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/edit`, body, () => {
+      const result = updateCamera(state, cameraMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera editado: ${result.camera.label} (${result.camera.status})`, body.source || 'api');
+      return { body: { ok: true, camera: result.camera } };
+    });
+    return send(res, r.status, r.body);
+  }
+  if (cameraMatch && req.method === 'DELETE') {
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/delete`, body, () => {
+      const result = deleteCamera(state, cameraMatch[1]);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('camera', `Ponto de câmera excluído: ${result.camera.label}`, body.source || 'api');
+      return { body: { ok: true, camera: result.camera } };
     });
     return send(res, r.status, r.body);
   }
@@ -472,7 +507,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
-  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/reset'] });
+  return send(res, 404, { error: 'rota não encontrada', rotas: ['GET /api/status', 'POST /api/pumps/well', 'POST /api/pumps/irrigation', 'GET/POST /api/zones', 'POST/PATCH/DELETE /api/zones/:id', 'GET/POST /api/schedules', 'PATCH/DELETE /api/schedules/:id', 'GET /api/events', 'POST /api/mode', 'GET/POST /api/tariff', 'GET/POST /api/cameras', 'PATCH/DELETE /api/cameras/:id', 'GET /api/backup', 'GET /api/backup/events.csv', 'POST /api/backup/import', 'GET /api/report/weekly', 'GET /api/report/weekly.csv', 'POST /api/simulator/scenario', 'POST /api/weather', 'POST /api/simulator/flow', 'POST /api/simulator/contactor', 'POST /api/simulator/reset'] });
 });
 
 server.listen(PORT, () => console.log(`Sition (protótipo) em http://localhost:${PORT}`));

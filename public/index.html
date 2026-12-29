@@ -171,7 +171,7 @@
   .zone-edit summary{cursor:pointer;font-weight:700;font-size:13.5px;color:var(--muted)}
   .zone-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
   .zone-form label{font-size:12px;font-weight:700;color:var(--muted);display:block}
-  .zone-form input{width:100%;margin-top:4px;padding:9px 11px;border-radius:11px;font:inherit;font-size:14px;
+  .zone-form input,.zone-form select{width:100%;margin-top:4px;padding:9px 11px;border-radius:11px;font:inherit;font-size:14px;
     color:var(--text);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);box-sizing:border-box}
   .zone-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .shadow3d{position:absolute;left:14px;right:14px;bottom:-7px;height:15px;border-radius:50%;
@@ -205,7 +205,9 @@
   html[data-theme="light"] .advice{background:rgba(5,150,105,.12);border-color:rgba(5,150,105,.35)}
   html[data-theme="light"] .gicon{background:linear-gradient(145deg,rgba(255,255,255,.85),rgba(255,255,255,.4));
     border-color:rgba(16,60,45,.16);box-shadow:0 10px 24px rgba(16,60,45,.14),inset 0 1px 0 #fff}
-  html[data-theme="light"] .zone-form input{background:#fff;border-color:rgba(16,60,45,.22)}
+  html[data-theme="light"] .zone-form input,html[data-theme="light"] .zone-form select{background:#fff;border-color:rgba(16,60,45,.22)}
+  .cam-frame{aspect-ratio:16/9;border-radius:14px;border:1px dashed rgba(255,255,255,.28);display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;color:var(--muted);font-size:13px;text-align:center;padding:10px;margin-bottom:10px;background:rgba(0,0,0,.14)}
+  html[data-theme="light"] .cam-frame{background:rgba(255,255,255,.55);border-color:rgba(16,60,45,.3)}
   html[data-theme="light"] .tank3d .mark{color:rgba(16,35,28,.72)}
   html[data-theme="light"] #historyChart text{fill:rgba(16,35,28,.62)}
   html[data-theme="light"] #historyChart line:not([stroke="#f87171"]){stroke:rgba(16,60,45,.14)}
@@ -398,6 +400,20 @@
         <span>Feedback do contator confere o comando</span>
         <span>Térmico/DR desarmado bloqueia religar</span>
       </div></section>
+<section class="card"><h2>📷 Câmeras <span style="text-transform:none;letter-spacing:0">(pontos planejados)</span></h2>
+      <div id="cameras"><div class="event">Carregando pontos de câmera…</div></div>
+      <div class="advice" id="cameraBox" role="status" aria-live="polite">Sem hardware instalado ainda: isto é o cadastro dos pontos, sem imagem ao vivo. Perto da casa, Wi-Fi cabeada com microSD; ponto longe, 4G solar com PIR (~2 GB/mês de dados por câmera).</div>
+      <details class="zone-edit" id="cameraEdit">
+        <summary>➕ Novo ponto de câmera</summary>
+        <div class="zone-form">
+          <label>Nome<input id="camLabel" maxlength="80" placeholder="Ex.: Porteira"></label>
+          <label>Local<input id="camLocation" maxlength="80" placeholder="Ex.: entrada do sítio"></label>
+          <label>Tipo<select id="camKind"><option value="wifi">Wi-Fi · energia cabeada</option><option value="4g">4G · solar com PIR</option></select></label>
+          <label>Status<select id="camStatus"><option value="planejada">Planejada</option><option value="comprada">Comprada</option><option value="instalada">Instalada</option></select></label>
+        </div>
+        <div class="zone-actions"><button class="chip" data-key="camera-new" onclick="newCamera()">💾 Cadastrar ponto</button></div>
+        <div class="hist-stats"><span>Senha e URL de stream nunca são guardadas aqui nem no backup — entram só com hardware e autenticação.</span></div>
+      </details></section>
 <section class="card"><h2>⏸️ Modo de operação</h2>
       <div class="advice" id="modeBox" role="status" aria-live="polite" style="margin-top:0">Modo normal — operação completa.</div>
       <div class="chips">
@@ -570,6 +586,46 @@ function pumpRow(id, p, emoji){
     <button class="switch ${p.on ? 'on' : ''}" role="switch" aria-checked="${p.on}" data-key="pump-${id}"
       aria-label="${p.label}: ${p.on ? 'ligada' : 'desligada'}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
+
+let camerasSig = '';
+const CAM_KIND = {wifi:'Wi-Fi · energia cabeada', '4g':'4G · solar com PIR'};
+function renderCameras(s){
+  const cams = s.cameras || [];
+  const sig = JSON.stringify(cams);
+  if (sig === camerasSig) return;
+  camerasSig = sig;
+  if (!cams.length){ $('cameras').innerHTML = '<div class="event">Nenhum ponto de câmera cadastrado.</div>'; return; }
+  $('cameras').innerHTML = cams.map(c => `<div class="cam-frame" role="img" aria-label="Sem imagem: ${esc(c.label)} ainda não tem câmera instalada">
+      <span style="font-size:26px" aria-hidden="true">📷</span><span>sem imagem — hardware não instalado</span></div>
+    <div class="row"><div><b>${esc(c.label)}</b><small>${esc(c.location || 'local a definir')} · ${CAM_KIND[c.kind] || esc(c.kind)} · ${esc(c.status)}${c.notes ? ' · ' + esc(c.notes) : ''}</small></div>
+    <span style="display:flex;gap:6px;flex-wrap:wrap">
+      ${c.status !== 'instalada' ? `<button class="chip" data-key="cam-next-${c.id}" onclick="advanceCamera('${c.id}','${c.status}')">${c.status === 'planejada' ? '🛒 Marcar comprada' : '✅ Marcar instalada'}</button>` : ''}
+      <button class="chip" data-key="cam-del-${c.id}" onclick="deleteCameraUi('${c.id}','${esc(c.label).replaceAll("'", "\\'")}')">🗑️ Excluir</button>
+    </span></div>`).join('');
+}
+async function newCamera(){
+  const body = {label: $('camLabel').value.trim(), location: $('camLocation').value.trim(),
+    kind: $('camKind').value, status: $('camStatus').value, source:'site'};
+  const r = await api('/api/cameras', {method:'POST', headers:{'Content-Type':'application/json'}, body: cmd(body)});
+  $('cameraBox').textContent = r.ok ? 'Ponto cadastrado: ' + r.camera.label + ' (' + r.camera.status + '). Sem imagem até instalar o hardware.'
+    : 'Não cadastrou: ' + (r.error || 'erro desconhecido');
+  if (r.ok){ $('camLabel').value = ''; $('camLocation').value = ''; camerasSig = ''; }
+  refresh(); }
+async function advanceCamera(id, status){
+  const next = status === 'planejada' ? 'comprada' : 'instalada';
+  const r = await api('/api/cameras/' + id, {method:'PATCH', headers:{'Content-Type':'application/json'},
+    body: cmd({status: next, source:'site'})});
+  $('cameraBox').textContent = r.ok ? r.camera.label + ' agora está: ' + next + '.' : 'Não salvou: ' + (r.error || 'erro desconhecido');
+  if (r.ok) camerasSig = '';
+  refresh(); }
+async function deleteCameraUi(id, label){
+  if (!confirm('Excluir o ponto de câmera "' + label + '"?')) return;
+  const r = await api('/api/cameras/' + id, {method:'DELETE', headers:{'Content-Type':'application/json'},
+    body: cmd({source:'site'})});
+  $('cameraBox').textContent = r.ok ? 'Ponto excluído: ' + label + '.' : 'Não excluiu: ' + (r.error || 'erro desconhecido');
+  if (r.ok) camerasSig = '';
+  refresh(); }
+
 function renderHistory(s){
   const pts = s.history || [];
   if (pts.length < 2){ $('historyChart').innerHTML = '<div class="event">Histórico ainda curto.</div>'; return; }
@@ -790,7 +846,7 @@ async function refresh(){
     ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
   renderHistory(s);
-  renderEnergy(s); renderTariff(s);
+  renderEnergy(s); renderTariff(s); renderCameras(s);
   renderWaterWeek(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
