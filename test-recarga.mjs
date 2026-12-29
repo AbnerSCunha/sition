@@ -52,4 +52,36 @@ ok(r.status === 'bloqueado', 'lockout');
 r = tankRecharge({ tank: { levelPercent: 140, capacityLiters: 5000 }, wellPump: {} });
 ok(r.targetPercent === 95 && r.status === 'cheio', 'clamp + alvo padrão');
 
+// Custo da recarga: janela provisória 21h30–06h, poço 1,1 kW, R$ 0,90/kWh,
+// desconto 73%. `now` = 11h na Bahia (fora da janela): 55 min = 1,008 kWh,
+// custo cheio R$ 0,91 agora; esperando a janela, piso R$ 0,25 e economia
+// ~R$ 0,66 no cenário com desconto.
+const tariff = { blocks: [{ start: '21:30', end: '06:00' }], provisional: true };
+const energy = { powerKw: 1.1, pricePerKwhBrl: 0.9, irrigantDiscountPercent: 73 };
+r = tankRecharge({ tank, wellPump: well, flowLitersPerSecond: 0.5, nowMs: now, tariff, energy });
+ok(r.energy && r.energy.kwh === 1.008 && r.energy.outsideMin === 55 && r.energy.insideMin === 0, 'kWh fora da janela');
+ok(r.energy.costBrl.min === 0.91 && r.energy.costBrl.max === 0.91, 'custo agora sem desconto');
+ok(r.energy.waitUntil && r.energy.waitingCostBrl.min < r.energy.costBrl.min
+  && r.energy.savingBrl > 0.6, 'esperar a janela economiza');
+
+// Dentro da janela (23h na Bahia = 02h UTC): faixa com/sem desconto, sem espera.
+r = tankRecharge({ tank, wellPump: well, flowLitersPerSecond: 0.5,
+  nowMs: Date.UTC(2026, 11, 29, 2, 0, 0), tariff, energy });
+ok(r.energy.insideMin === 55 && r.energy.costBrl.min < r.energy.costBrl.max
+  && r.energy.waitUntil === null && r.energy.savingBrl === null, 'dentro da janela');
+
+// Começando 05h30 na Bahia (08h30 UTC), 55 min vazam p/ fora: 30 dentro, 25 fora.
+r = tankRecharge({ tank, wellPump: well, flowLitersPerSecond: 0.5,
+  nowMs: Date.UTC(2026, 11, 29, 8, 30, 0), tariff, energy });
+ok(r.energy.insideMin === 30 && r.energy.outsideMin === 25, 'recarga atravessa o fim da janela');
+
+// Sem vazão, sem janela ou sem potência: nenhum custo inventado.
+r = tankRecharge({ tank, wellPump: well, nowMs: now, tariff, energy });
+ok(r.energy === null, 'sem vazão, sem custo');
+r = tankRecharge({ tank, wellPump: well, flowLitersPerSecond: 0.5, nowMs: now, energy });
+ok(r.energy === null, 'sem janela, sem custo');
+r = tankRecharge({ tank, wellPump: well, flowLitersPerSecond: 0.5, nowMs: now, tariff,
+  energy: { ...energy, powerKw: null } });
+ok(r.energy === null, 'sem potência, sem custo');
+
 console.log(`test-recarga: ${n} verificações passando`);

@@ -1,7 +1,7 @@
 import { soilAssessment } from '../lib/regras.mjs';
 import { deriveAlerts } from '../lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from '../lib/historico.mjs';
-import { seedEnergy, recordEnergy, estimateEnergy } from '../lib/consumo.mjs';
+import { seedEnergy, recordEnergy, estimateEnergy, ENERGY_DEFAULTS } from '../lib/consumo.mjs';
 import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from '../lib/modos.mjs';
 import { freshCommandRegistry, runCommand, commandRegistrySummary } from '../lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup.mjs';
@@ -121,7 +121,10 @@ function agendaDecision() {
       plannedNext7Liters: weeklyReport(state.waterWeek, state.zones, state.schedules, at).totals.plannedNext7Liters }),
     recharge: tankRecharge({ tank: state.tank, wellPump: state.pumps.well,
       flowLitersPerSecond: state.wellCapture.config.flowLitersPerSecond,
-      irrigationOn: state.pumps.irrigation.on, irrigationFlowLpm: openZonesFlowLpm(state.zones), nowMs: at }), wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
+      irrigationOn: state.pumps.irrigation.on, irrigationFlowLpm: openZonesFlowLpm(state.zones), nowMs: at,
+      tariff: state.tariff, energy: { powerKw: ENERGY_DEFAULTS.powerKw.well,
+        pricePerKwhBrl: ENERGY_DEFAULTS.pricePerKwhBrl,
+        irrigantDiscountPercent: ENERGY_DEFAULTS.irrigantDiscountPercent } }), wouldIrrigate: reasons.length === 0, reasons, alerts: [...soil.alerts, ...weather.alerts],
     weather: weatherSummary(state.weather, at),
     soil: { veto: soil.veto, reason: soil.reason, layers: soil.layers },
     tariff: tariffSummary(state.tariff, at),

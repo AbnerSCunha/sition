@@ -932,6 +932,12 @@ async function refresh(){
     else txt = '🕳️ Recarga: faltam ' + fmtL2(rec.litersToTarget) + ' p/ ' + rec.targetPercent + '% · ~' + fmtMin(rec.minutesToTarget) + ' de bomba' + (rec.status === 'manual-desligado' ? ' (poço desligado na mão)' : rec.status === 'bloqueado' ? ' (poço em lockout)' : '');
     if (rec.status === 'deveria-encher') txt += ' · ⚠️ nível abaixo do gatilho e poço desligado';
     if (rec.status === 'nao-enchendo') txt = '🕳️ Recarga: ⚠️ irrigação tirando tanto quanto o poço repõe — nível não sobe enquanto regar';
+    if (rec.energy && rec.minutesToTarget != null){
+      const brl = (v) => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const c = rec.energy.costBrl;
+      txt += ' · ~' + (c.min === c.max ? brl(c.max) : brl(c.min) + '–' + brl(c.max)) + ' começando agora (estimado)';
+      if (rec.energy.savingBrl) txt += ' · esperar a janela economiza ~' + brl(rec.energy.savingBrl);
+    }
     $('rechargeBox').textContent = txt;
   }
   $('pumps').innerHTML = pumpRow('well', s.pumps.well, ICONS.well) + pumpRow('irrigation', s.pumps.irrigation, ICONS.irrigation);
