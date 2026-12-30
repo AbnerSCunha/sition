@@ -31,6 +31,7 @@ import { dailyBrief } from './lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from './lib/programacoes.mjs';
 import { parsePumpCommand, parseValveCommand } from './lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from './lib/fontes.mjs';
+import { parseJsonBody, checkContentType, MAX_BODY_BYTES } from './lib/corpo.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -286,10 +287,25 @@ const send = (res, status, body) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS' });
   res.end(JSON.stringify(body, null, 2));
 };
+// Lê o corpo com teto de tamanho (lib/corpo.mjs): JSON malformado é erro,
+// nunca comando vazio — comando vazio no reset apagaria o estado.
 const readBody = (req) => new Promise((resolve) => {
-  let data = '';
-  req.on('data', (c) => (data += c));
-  req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { resolve({}); } });
+  const chunks = [];
+  let size = 0;
+  let tooBig = false;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > MAX_BODY_BYTES) { tooBig = true; chunks.length = 0; return; }
+    if (!tooBig) chunks.push(c);
+  });
+  req.on('end', () => {
+    if (tooBig) return resolve({ error: `corpo grande demais: máximo de ${MAX_BODY_BYTES / 1024} KiB`, status: 413 });
+    const raw = Buffer.concat(chunks);
+    const ct = checkContentType(req.headers['content-type'], raw.length > 0);
+    if (ct) return resolve(ct);
+    resolve(parseJsonBody(raw));
+  });
+  req.on('error', () => resolve({ error: 'falha ao ler o corpo do pedido', status: 400 }));
 });
 
 const server = http.createServer(async (req, res) => {
@@ -312,7 +328,9 @@ const server = http.createServer(async (req, res) => {
   let writeBody = {};
   let writeSource = 'api';
   if (isWrite) {
-    writeBody = await readBody(req);
+    const parsed = await readBody(req);
+    if (parsed.error) return send(res, parsed.status, { error: parsed.error });
+    writeBody = parsed.body;
     const v = validateWriteBody(writeBody);
     if (v.error) return send(res, v.status, { error: v.error });
     writeSource = v.source;

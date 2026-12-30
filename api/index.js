@@ -26,6 +26,7 @@ import { dailyBrief } from '../lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from '../lib/programacoes.mjs';
 import { parsePumpCommand, parseValveCommand } from '../lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from '../lib/fontes.mjs';
+import { checkContentType, MAX_BODY_BYTES } from '../lib/corpo.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -279,6 +280,15 @@ export default function handler(req, res) {
   // registro de eventos, fingindo decisão interna do sistema.
   let writeSource = 'api';
   if (isWrite) {
+    // Teto de tamanho e Content-Type JSON (lib/corpo.mjs): pedido simples
+    // de outro site não vira comando; corpo gigante não entra.
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+      return res.status(413).json({ error: `corpo grande demais: máximo de ${MAX_BODY_BYTES / 1024} KiB` });
+    }
+    const ct = checkContentType(req.headers['content-type'],
+      (Number.isFinite(declared) && declared > 0) || req.body !== undefined);
+    if (ct) return res.status(ct.status).json({ error: ct.error });
     const v = validateWriteBody(req.body);
     if (v.error) return res.status(v.status).json({ error: v.error });
     writeSource = v.source;
