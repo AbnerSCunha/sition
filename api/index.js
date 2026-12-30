@@ -3,7 +3,7 @@ import { deriveAlerts } from '../lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from '../lib/historico.mjs';
 import { seedEnergy, recordEnergy, estimateEnergy, ENERGY_DEFAULTS } from '../lib/consumo.mjs';
 import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from '../lib/modos.mjs';
-import { freshCommandRegistry, runCommand, commandRegistrySummary } from '../lib/comandos.mjs';
+import { freshCommandRegistry, runCommand, commandRegistrySummary, parseCommand } from '../lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from '../lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from '../lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from '../lib/relatorio.mjs';
@@ -25,6 +25,7 @@ import { readiness } from '../lib/prontidao.mjs';
 import { dailyBrief } from '../lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from '../lib/programacoes.mjs';
 import { parsePumpCommand, parseValveCommand } from '../lib/bombas.mjs';
+import { validateWriteBody, COMMAND_SOURCES } from '../lib/fontes.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -204,7 +205,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
     pump.on = on;
     pump.runtimeSec = 0;
     if (on) { pump.manualHold = false; pump.lockout = false; }
-    else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
+    else if (COMMAND_SOURCES.includes(source)) pump.manualHold = true;
     else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
     if (on && !insideTariffAt(Date.now())) {
@@ -272,6 +273,15 @@ export default function handler(req, res) {
   const isWrite = ['POST', 'PATCH', 'DELETE'].includes(req.method);
   if (isWrite && process.env.API_TOKEN && req.headers.authorization !== `Bearer ${process.env.API_TOKEN}`) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
+  }
+  // Portão de escrita: corpo objeto + source externa conhecida (lib/fontes.mjs).
+  // Sem isto, qualquer POST gravava source forjada ("segurança"/"boia") no
+  // registro de eventos, fingindo decisão interna do sistema.
+  let writeSource = 'api';
+  if (isWrite) {
+    const v = validateWriteBody(req.body);
+    if (v.error) return res.status(v.status).json({ error: v.error });
+    writeSource = v.source;
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
   if (path === 'status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return res.json({ ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
@@ -573,9 +583,15 @@ export default function handler(req, res) {
     return res.status(r.status).json(r.body);
   }
   if (path === 'simulator/reset' && req.method === 'POST') {
+    // Reset também respeita expiração: comando velho não apaga o estado.
+    // (commandId não é registrado: o registro é zerado junto, e repetir
+    // reset é inofensivo — o que importa é não executar comando vencido.)
+    const parsed = parseCommand(req.body || {});
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error, ...(parsed.expired ? { expired: true } : {}) });
     state = freshState();
     commandRegistry = freshCommandRegistry();
     lastTick = Date.now();
+    logEvent('sistema', 'Simulador reiniciado', writeSource);
     return res.json({ ok: true });
   }
   return res.status(404).json({ error: 'rota não encontrada' });

@@ -8,7 +8,7 @@ import { deriveAlerts } from './lib/alertas.mjs';
 import { seedHistory, recordSample, summarizeHistory } from './lib/historico.mjs';
 import { seedEnergy, recordEnergy, estimateEnergy, ENERGY_DEFAULTS } from './lib/consumo.mjs';
 import { freshMode, parseModeRequest, effectiveMode, modeBlocks, modeSummary, modeAgendaReason, MODES } from './lib/modos.mjs';
-import { freshCommandRegistry, runCommand, commandRegistrySummary } from './lib/comandos.mjs';
+import { freshCommandRegistry, runCommand, commandRegistrySummary, parseCommand } from './lib/comandos.mjs';
 import { exportBackup, eventsCsv, parseBackup, applyBackup } from './lib/backup.mjs';
 import { createZone, updateZone, deleteZone, openZonesFlowLpm } from './lib/zonas.mjs';
 import { seedWeeklyWater, recordWater, weeklyReport, weeklyCsv } from './lib/relatorio.mjs';
@@ -30,6 +30,7 @@ import { readiness } from './lib/prontidao.mjs';
 import { dailyBrief } from './lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from './lib/programacoes.mjs';
 import { parsePumpCommand, parseValveCommand } from './lib/bombas.mjs';
+import { validateWriteBody, COMMAND_SOURCES } from './lib/fontes.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -213,7 +214,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
     pump.on = on;
     pump.runtimeSec = 0;
     if (on) { pump.manualHold = false; pump.lockout = false; }
-    else if (['site','api','muse','teste'].includes(source)) pump.manualHold = true;
+    else if (COMMAND_SOURCES.includes(source)) pump.manualHold = true;
     else if (['temporizador','segurança'].includes(source)) pump.lockout = true;
     logEvent(on ? 'ligou' : 'desligou', `${pump.label} ${on ? 'ligada' : 'desligada'}${on && durationMin ? ` por ${durationMin} min` : ''}`, source);
     if (on && !insideTariffAt(Date.now())) {
@@ -307,6 +308,15 @@ const server = http.createServer(async (req, res) => {
   if (isWrite && API_TOKEN && req.headers.authorization !== `Bearer ${API_TOKEN}`) {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
+  // Portão de escrita: corpo objeto + source externa conhecida (lib/fontes.mjs).
+  let writeBody = {};
+  let writeSource = 'api';
+  if (isWrite) {
+    writeBody = await readBody(req);
+    const v = validateWriteBody(writeBody);
+    if (v.error) return send(res, v.status, { error: v.error });
+    writeSource = v.source;
+  }
 
   if (route === '/api/status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return send(res, 200, { ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
@@ -321,7 +331,7 @@ const server = http.createServer(async (req, res) => {
     return res.end(eventsCsv(state.events));
   }
   if (route === '/api/backup/import' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'backup/import', body, () => {
       const { config, error } = parseBackup(body);
       if (error) return { status: 400, body: { error } };
@@ -338,7 +348,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (route === '/api/tariff' && req.method === 'GET') return send(res, 200, { tariff: tariffSummary(state.tariff) });
   if (route === '/api/tariff' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'tariff', body, () => {
       const { tariff, warnings, error } = parseTariffRequest(body);
       if (error) return { status: 400, body: { error } };
@@ -351,7 +361,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/mode' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'mode', body, () => {
       const result = setMode(body);
       return result.error ? { status: result.status, body: result } : { body: result };
@@ -361,7 +371,7 @@ const server = http.createServer(async (req, res) => {
 
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);
   if (pumpMatch && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const parsed = parsePumpCommand(body, state.pumps[pumpMatch[1]]);
     if (parsed.error) return send(res, parsed.status, { error: parsed.error });
     const r = runCommand(commandRegistry, `pumps/${pumpMatch[1]}`, body, () => {
@@ -377,7 +387,7 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/api/cameras' && req.method === 'GET') return send(res, 200, { cameras: state.cameras, cameraSummary: cameraSummary(state.cameras) });
   if (route === '/api/cameras' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'cameras/create', body, () => {
       const result = createCamera(state, body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -388,7 +398,7 @@ const server = http.createServer(async (req, res) => {
   }
   const cameraMatch = route.match(/^\/api\/cameras\/([\w-]+)$/);
   if (cameraMatch && req.method === 'PATCH') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/edit`, body, () => {
       const result = updateCamera(state, cameraMatch[1], body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -398,7 +408,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (cameraMatch && req.method === 'DELETE') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `cameras/${cameraMatch[1]}/delete`, body, () => {
       const result = deleteCamera(state, cameraMatch[1]);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -411,7 +421,7 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/field' && req.method === 'GET') return send(res, 200, { fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummary(state.fieldChecklist) });
   const fieldMatch = route.match(/^\/api\/field\/([\w-]+)$/);
   if (fieldMatch && req.method === 'PATCH') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `field/${fieldMatch[1]}/edit`, body, () => {
       const result = updateFieldItem(state, fieldMatch[1], body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -423,7 +433,7 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/api/well-capture' && req.method === 'GET') return send(res, 200, { wellCapture: wellCaptureSummary(state.wellCapture) });
   if (route === '/api/well-capture' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'well-capture', body, () => {
       const { config, error } = parseWellCaptureRequest(body, state.wellCapture.config);
       if (error) return { status: 400, body: { error } };
@@ -439,7 +449,7 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/maintenance' && req.method === 'GET') return send(res, 200, { maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummary(state.maintenance) });
   const maintenanceMatch = route.match(/^\/api\/maintenance\/([\w-]+)$/);
   if (maintenanceMatch && req.method === 'PATCH') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `maintenance/${maintenanceMatch[1]}/edit`, body, () => {
       const result = updateMaintenance(state, maintenanceMatch[1], body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -453,7 +463,7 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/api/zones' && req.method === 'GET') return send(res, 200, { zones: state.zones });
   if (route === '/api/zones' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'zones/create', body, () => {
       const result = createZone(state, body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -467,7 +477,7 @@ const server = http.createServer(async (req, res) => {
   if (zoneMatch && req.method === 'POST') {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
     if (!zone) return send(res, 404, { error: 'zona não encontrada' });
-    const body = await readBody(req);
+    const body = writeBody;
     const parsed = parseValveCommand(body);
     if (parsed.error) return send(res, parsed.status, { error: parsed.error });
     const r = runCommand(commandRegistry, `zones/${zone.id}`, body, () => {
@@ -480,7 +490,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (zoneMatch && req.method === 'PATCH') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/edit`, body, () => {
       const result = updateZone(state, zoneMatch[1], body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -490,7 +500,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (zoneMatch && req.method === 'DELETE') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `zones/${zoneMatch[1]}/delete`, body, () => {
       const result = deleteZone(state, zoneMatch[1]);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -503,7 +513,7 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/api/schedules' && req.method === 'GET') return send(res, 200, { schedules: state.schedules });
   if (route === '/api/schedules' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'schedules', body, () => {
       const result = createSchedule(state, body, `sch-${scheduleSeq}`);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -515,7 +525,7 @@ const server = http.createServer(async (req, res) => {
   }
   const scheduleMatch = route.match(/^\/api\/schedules\/([\w-]+)$/);
   if (scheduleMatch && req.method === 'PATCH') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `schedules/${scheduleMatch[1]}/edit`, body, () => {
       const result = updateSchedule(state, scheduleMatch[1], body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -525,7 +535,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (scheduleMatch && req.method === 'DELETE') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, `schedules/${scheduleMatch[1]}/delete`, body, () => {
       const result = deleteSchedule(state, scheduleMatch[1]);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -536,7 +546,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (route === '/api/simulator/scenario' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'simulator/scenario', body, () => {
       const result = applyScenario(state, body);
       if (result.error) return { status: result.status, body: { error: result.error } };
@@ -546,7 +556,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/weather' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'weather', body, () => {
       const { weather, error } = parseWeatherRequest(body);
       if (error) return { status: 400, body: { error } };
@@ -563,7 +573,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/simulator/flow' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'simulator/flow', body, () => {
       const { flowOverrideLpm, error } = parseFlowSimRequest(body);
       if (error) return { status: 400, body: { error } };
@@ -576,7 +586,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/simulator/contactor' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'simulator/contactor', body, () => {
       const parsed = parseContactorSimRequest(body);
       if (parsed.error) return { status: 400, body: { error: parsed.error } };
@@ -590,7 +600,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/simulator/firmware' && req.method === 'POST') {
-    const body = await readBody(req);
+    const body = writeBody;
     const r = runCommand(commandRegistry, 'simulator/firmware', body, () => {
       const parsed = parseFirmwareSimRequest(body);
       if (parsed.error) return { status: 400, body: { error: parsed.error } };
@@ -611,9 +621,11 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.status, r.body);
   }
   if (route === '/api/simulator/reset' && req.method === 'POST') {
+    const parsed = parseCommand(writeBody);
+    if (parsed.error) return send(res, parsed.status, { error: parsed.error, ...(parsed.expired ? { expired: true } : {}) });
     state = freshState();
     commandRegistry = freshCommandRegistry();
-    logEvent('sistema', 'Simulador reiniciado');
+    logEvent('sistema', 'Simulador reiniciado', writeSource);
     return send(res, 200, { ok: true });
   }
 
