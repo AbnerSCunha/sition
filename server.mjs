@@ -28,6 +28,7 @@ import { scheduleHealth } from './lib/conflitos.mjs';
 import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummary } from './lib/manutencao.mjs';
 import { readiness } from './lib/prontidao.mjs';
 import { dailyBrief } from './lib/resumo.mjs';
+import { createSchedule, updateSchedule, deleteSchedule } from './lib/programacoes.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -497,23 +498,34 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/schedules' && req.method === 'POST') {
     const body = await readBody(req);
     const r = runCommand(commandRegistry, 'schedules', body, () => {
-      const schedule = { id: `sch-${scheduleSeq++}`, target: 'irrigation', zoneId: body.zoneId || 'zona-1', time: body.time || '06:00', durationMin: body.durationMin || 20, days: body.days || ['seg','qua','sex'], enabled: true, skipIfSoilAbovePercent: body.skipIfSoilAbovePercent ?? 55 };
-      state.schedules.push(schedule);
-      logEvent('agenda', `Programação criada: ${schedule.zoneId} às ${schedule.time} por ${schedule.durationMin} min`);
-      return { status: 201, body: { ok: true, schedule } };
+      const result = createSchedule(state, body, `sch-${scheduleSeq}`);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      scheduleSeq++;
+      logEvent('agenda', `Programação criada: ${result.schedule.zoneId} às ${result.schedule.time} por ${result.schedule.durationMin} min`, body.source || 'api');
+      return { status: 201, body: { ok: true, schedule: result.schedule } };
     });
     return send(res, r.status, r.body);
   }
   const scheduleMatch = route.match(/^\/api\/schedules\/([\w-]+)$/);
   if (scheduleMatch && req.method === 'PATCH') {
-    const schedule = state.schedules.find((s) => s.id === scheduleMatch[1]);
-    if (!schedule) return send(res, 404, { error: 'programação não encontrada' });
-    Object.assign(schedule, await readBody(req));
-    return send(res, 200, { ok: true, schedule });
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `schedules/${scheduleMatch[1]}/edit`, body, () => {
+      const result = updateSchedule(state, scheduleMatch[1], body);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('agenda', `Programação editada: ${result.schedule.zoneId} às ${result.schedule.time} por ${result.schedule.durationMin} min${result.schedule.enabled ? '' : ' (pausada)'}`, body.source || 'api');
+      return { body: { ok: true, schedule: result.schedule } };
+    });
+    return send(res, r.status, r.body);
   }
   if (scheduleMatch && req.method === 'DELETE') {
-    state.schedules = state.schedules.filter((s) => s.id !== scheduleMatch[1]);
-    return send(res, 200, { ok: true });
+    const body = await readBody(req);
+    const r = runCommand(commandRegistry, `schedules/${scheduleMatch[1]}/delete`, body, () => {
+      const result = deleteSchedule(state, scheduleMatch[1]);
+      if (result.error) return { status: result.status, body: { error: result.error } };
+      logEvent('agenda', `Programação excluída: ${result.schedule.zoneId} às ${result.schedule.time}`, body.source || 'api');
+      return { body: { ok: true, schedule: result.schedule } };
+    });
+    return send(res, r.status, r.body);
   }
 
   if (route === '/api/simulator/scenario' && req.method === 'POST') {
