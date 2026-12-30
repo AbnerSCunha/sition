@@ -29,6 +29,7 @@ import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummar
 import { readiness } from './lib/prontidao.mjs';
 import { dailyBrief } from './lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from './lib/programacoes.mjs';
+import { parsePumpCommand, parseValveCommand } from './lib/bombas.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -219,7 +220,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
       logEvent('tarifa', `${pump.label} ligada fora da janela tarifária (${formatBlocks(state.tariff.blocks)}) — energia sem desconto de irrigante`, source);
     }
   }
-  pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
+  pump.remainingMin = on && Number.isInteger(durationMin) && durationMin > 0 ? Math.min(durationMin, pump.maxRuntimeMin) : null;
   return { ok: true };
 }
 
@@ -361,10 +362,14 @@ const server = http.createServer(async (req, res) => {
   const pumpMatch = route.match(/^\/api\/pumps\/(well|irrigation)$/);
   if (pumpMatch && req.method === 'POST') {
     const body = await readBody(req);
-    if (typeof body.on !== 'boolean') return send(res, 400, { error: 'envie { "on": true } ou { "on": false }' });
+    const parsed = parsePumpCommand(body, state.pumps[pumpMatch[1]]);
+    if (parsed.error) return send(res, parsed.status, { error: parsed.error });
     const r = runCommand(commandRegistry, `pumps/${pumpMatch[1]}`, body, () => {
-      if (body.mode) state.pumps[pumpMatch[1]].mode = body.mode;
-      const result = setPump(pumpMatch[1], body.on, body.source || 'api', body.durationMin || null);
+      const { on, durationMin, mode, source } = parsed.command;
+      const result = setPump(pumpMatch[1], on, source, durationMin);
+      // mode só muda se o comando não foi bloqueado: pedido que falhou
+      // (409) não pode alterar estado em silêncio.
+      if (!result.error && mode) state.pumps[pumpMatch[1]].mode = mode;
       return result.error ? { status: result.status, body: result } : { body: { ok: true, pump: state.pumps[pumpMatch[1]] } };
     });
     return send(res, r.status, r.body);
@@ -463,10 +468,12 @@ const server = http.createServer(async (req, res) => {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
     if (!zone) return send(res, 404, { error: 'zona não encontrada' });
     const body = await readBody(req);
+    const parsed = parseValveCommand(body);
+    if (parsed.error) return send(res, parsed.status, { error: parsed.error });
     const r = runCommand(commandRegistry, `zones/${zone.id}`, body, () => {
-      zone.valveOn = Boolean(body.on);
+      zone.valveOn = parsed.command.on;
       if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
-      logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, body.source || 'api');
+      logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, parsed.command.source);
       return { body: { ok: true, zone } };
     });
     return send(res, r.status, r.body);

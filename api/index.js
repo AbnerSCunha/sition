@@ -24,6 +24,7 @@ import { freshMaintenance, updateMaintenance, maintenanceView, maintenanceSummar
 import { readiness } from '../lib/prontidao.mjs';
 import { dailyBrief } from '../lib/resumo.mjs';
 import { createSchedule, updateSchedule, deleteSchedule } from '../lib/programacoes.mjs';
+import { parsePumpCommand, parseValveCommand } from '../lib/bombas.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -210,7 +211,7 @@ function setPump(id, on, source = 'api', durationMin = null) {
       logEvent('tarifa', `${pump.label} ligada fora da janela tarifária (${formatBlocks(state.tariff.blocks)}) — energia sem desconto de irrigante`, source);
     }
   }
-  pump.remainingMin = on && durationMin ? Math.min(durationMin, pump.maxRuntimeMin) : null;
+  pump.remainingMin = on && Number.isInteger(durationMin) && durationMin > 0 ? Math.min(durationMin, pump.maxRuntimeMin) : null;
   return { ok: true };
 }
 
@@ -328,11 +329,15 @@ export default function handler(req, res) {
 
   const pumpMatch = path.match(/^pumps\/(well|irrigation)$/);
   if (pumpMatch && req.method === 'POST') {
-    const { on, durationMin, source, mode } = req.body || {};
-    if (typeof on !== 'boolean') return res.status(400).json({ error: 'envie { "on": true } ou { "on": false }' });
-    const r = runCommand(commandRegistry, `pumps/${pumpMatch[1]}`, req.body || {}, () => {
-      if (mode) state.pumps[pumpMatch[1]].mode = mode;
-      const result = setPump(pumpMatch[1], on, source || 'api', durationMin || null);
+    const body = req.body || {};
+    const parsed = parsePumpCommand(body, state.pumps[pumpMatch[1]]);
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
+    const r = runCommand(commandRegistry, `pumps/${pumpMatch[1]}`, body, () => {
+      const { on, durationMin, mode, source } = parsed.command;
+      const result = setPump(pumpMatch[1], on, source, durationMin);
+      // mode só muda se o comando não foi bloqueado: pedido que falhou
+      // (409) não pode alterar estado em silêncio.
+      if (!result.error && mode) state.pumps[pumpMatch[1]].mode = mode;
       return result.error ? { status: result.status, body: result } : { body: { ok: true, pump: state.pumps[pumpMatch[1]] } };
     });
     return res.status(r.status).json(r.body);
@@ -428,10 +433,12 @@ export default function handler(req, res) {
   if (zoneMatch && req.method === 'POST') {
     const zone = state.zones.find((z) => z.id === zoneMatch[1]);
     if (!zone) return res.status(404).json({ error: 'zona não encontrada' });
+    const parsed = parseValveCommand(req.body || {});
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
     const r = runCommand(commandRegistry, `zones/${zone.id}`, req.body || {}, () => {
-      zone.valveOn = Boolean(req.body?.on);
+      zone.valveOn = parsed.command.on;
       if (!zone.valveOn && !state.zones.some(z => z.valveOn) && state.pumps.irrigation.on) setPump('irrigation', false, 'segurança');
-      logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, req.body?.source || 'api');
+      logEvent(zone.valveOn ? 'ligou' : 'desligou', `Válvula da ${zone.label} ${zone.valveOn ? 'aberta' : 'fechada'}`, parsed.command.source);
       return { body: { ok: true, zone } };
     });
     return res.status(r.status).json(r.body);
