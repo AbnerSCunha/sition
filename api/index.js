@@ -27,6 +27,7 @@ import { createSchedule, updateSchedule, deleteSchedule } from '../lib/programac
 import { parsePumpCommand, parseValveCommand } from '../lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from '../lib/fontes.mjs';
 import { checkContentType, MAX_BODY_BYTES } from '../lib/corpo.mjs';
+import { API_HEADERS, applyHeaders } from '../lib/cabecalhos.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -268,6 +269,8 @@ function advance() {
 }
 
 export default function handler(req, res) {
+  // Segurança + no-store em toda resposta da API; sem CORS (mesma origem).
+  applyHeaders(res, API_HEADERS);
   advance();
   const url = new URL(req.url, 'http://localhost');
   const path = url.searchParams.get('path') || url.pathname.replace(/^\/api\/?/, '');

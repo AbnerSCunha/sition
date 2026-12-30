@@ -32,6 +32,7 @@ import { createSchedule, updateSchedule, deleteSchedule } from './lib/programaco
 import { parsePumpCommand, parseValveCommand } from './lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from './lib/fontes.mjs';
 import { parseJsonBody, checkContentType, MAX_BODY_BYTES } from './lib/corpo.mjs';
+import { SECURITY_HEADERS, API_HEADERS } from './lib/cabecalhos.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -284,7 +285,9 @@ setInterval(() => {
 
 // ---------- HTTP ----------
 const send = (res, status, body) => {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS' });
+  // Sem CORS de propósito (lib/cabecalhos.mjs): painel é da mesma origem;
+  // liberar `*` deixava qualquer site no navegador comandar as bombas.
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...API_HEADERS });
   res.end(JSON.stringify(body, null, 2));
 };
 // Lê o corpo com teto de tamanho (lib/corpo.mjs): JSON malformado é erro,
@@ -315,7 +318,7 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/' && req.method === 'GET') {
     const html = await readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS });
     return res.end(html);
   }
   if (route === '/api/health') return send(res, 200, { ok: true, deviceOnline: state.device.online });
@@ -340,12 +343,12 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-agua-semana.csv"' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-agua-semana.csv"', ...API_HEADERS });
     return res.end(weeklyCsv(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now())));
   }
   if (route === '/api/backup' && req.method === 'GET') return send(res, 200, exportBackup(state));
   if (route === '/api/backup/events.csv' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-eventos.csv"' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sition-eventos.csv"', ...API_HEADERS });
     return res.end(eventsCsv(state.events));
   }
   if (route === '/api/backup/import' && req.method === 'POST') {
