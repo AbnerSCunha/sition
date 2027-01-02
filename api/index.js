@@ -28,6 +28,7 @@ import { parsePumpCommand, parseValveCommand } from '../lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from '../lib/fontes.mjs';
 import { checkContentType, MAX_BODY_BYTES } from '../lib/corpo.mjs';
 import { API_HEADERS, applyHeaders } from '../lib/cabecalhos.mjs';
+import { freshWriteLimiter, checkWrite, writeLimiterSummary } from '../lib/limite.mjs';
 // API serverless (Vercel) — ESP32 simulado.
 // Estado em memória da instância: suficiente para o protótipo público.
 // Na versão com hardware, o estado virá do ESP32 via MQTT + banco de dados.
@@ -35,6 +36,8 @@ let state = null;
 let lastTick = Date.now();
 let scheduleSeq = 3;
 let commandRegistry = freshCommandRegistry();
+// Limite de taxa das escritas: fora do estado, o reset do simulador não zera.
+const writeLimiter = freshWriteLimiter();
 
 function freshState() {
   const s = {
@@ -275,6 +278,13 @@ export default function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const path = url.searchParams.get('path') || url.pathname.replace(/^\/api\/?/, '');
   const isWrite = ['POST', 'PATCH', 'DELETE'].includes(req.method);
+  if (isWrite) {
+    const rate = checkWrite(writeLimiter);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      return res.status(429).json({ error: 'muitas escritas seguidas: aguarde e tente de novo', retryAfterSec: rate.retryAfterSec });
+    }
+  }
   if (isWrite && process.env.API_TOKEN && req.headers.authorization !== `Bearer ${process.env.API_TOKEN}`) {
     return res.status(401).json({ error: 'token inválido ou ausente' });
   }
@@ -297,7 +307,7 @@ export default function handler(req, res) {
     writeSource = v.source;
   }
   if (path === 'health') return res.json({ ok: true, deviceOnline: true });
-  if (path === 'status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return res.json({ ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
+  if (path === 'status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return res.json({ ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), writeRate: writeLimiterSummary(writeLimiter), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
   if (path === 'events' && req.method === 'GET') return res.json({ events: state.events });
   if (path === 'report/weekly' && req.method === 'GET') return res.json(weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (path === 'report/weekly.csv' && req.method === 'GET') {

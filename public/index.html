@@ -594,6 +594,10 @@ async function toggleZone(id, on){
     body: cmd({on, source:'site'})}); refresh(); }
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let zonesEditing = false, zonesSig = '';
+// Rótulos por id p/ confirmação de exclusão: label nunca entra em onclick
+// (entidade HTML no atributo é decodificada antes do JS — aspas no nome
+// quebravam a string e viravam código). Só o id (validado) vai no atributo.
+const knownLabels = new Map();
 function zoneFormValues(id){
   const g = k => document.querySelector(`[data-zone-field="${id}:${k}"]`)?.value;
   return {label: g('label'), crop: g('crop'), flowLpm: Number(g('flowLpm')),
@@ -604,7 +608,7 @@ async function saveZone(id){
   $('zoneBox').textContent = r.ok ? 'Zona salva: ' + r.zone.label + '.' : 'Não salvou: ' + (r.error || 'erro desconhecido');
   if (r.ok){ zonesEditing = false; zonesSig = ''; }
   refresh(); }
-async function deleteZoneUi(id, label){
+async function deleteZoneUi(id){ const label = knownLabels.get('zone:' + id) || id;
   if (!confirm('Excluir a zona "' + label + '"?')) return;
   const r = await api('/api/zones/' + id, {method:'DELETE', headers:{'Content-Type':'application/json'},
     body: cmd({source:'site'})});
@@ -622,9 +626,9 @@ function pumpRow(id, p, emoji){
   const status = p.on ? 'Ligada' + (p.remainingMin ? ' · desliga em ' + p.remainingMin + ' min' : '')
     : 'Desligada · modo ' + (p.mode === 'auto' ? 'automático' : 'manual');
   return `<div class="row ${p.on ? 'on' : ''}"><div class="gicon">${emoji}</div>
-    <div><b>${p.label}</b><small>${status}</small></div>
+    <div><b>${esc(p.label)}</b><small>${esc(status)}</small></div>
     <button class="switch ${p.on ? 'on' : ''}" role="switch" aria-checked="${p.on}" data-key="pump-${id}"
-      aria-label="${p.label}: ${p.on ? 'ligada' : 'desligada'}"
+      aria-label="${esc(p.label)}: ${p.on ? 'ligada' : 'desligada'}"
       onclick="togglePump('${id}', ${!p.on})"></button></div>`; }
 
 let camerasSig = '';
@@ -634,13 +638,14 @@ function renderCameras(s){
   const sig = JSON.stringify(cams);
   if (sig === camerasSig) return;
   camerasSig = sig;
+  for (const c of cams) knownLabels.set('cam:' + c.id, c.label);
   if (!cams.length){ $('cameras').innerHTML = '<div class="event">Nenhum ponto de câmera cadastrado.</div>'; return; }
   $('cameras').innerHTML = cams.map(c => `<div class="cam-frame" role="img" aria-label="Sem imagem: ${esc(c.label)} ainda não tem câmera instalada">
       <span style="font-size:26px" aria-hidden="true">📷</span><span>sem imagem — hardware não instalado</span></div>
     <div class="row"><div><b>${esc(c.label)}</b><small>${esc(c.location || 'local a definir')} · ${CAM_KIND[c.kind] || esc(c.kind)} · ${esc(c.status)}${c.notes ? ' · ' + esc(c.notes) : ''}</small></div>
     <span style="display:flex;gap:6px;flex-wrap:wrap">
       ${c.status !== 'instalada' ? `<button class="chip" data-key="cam-next-${c.id}" onclick="advanceCamera('${c.id}','${c.status}')">${c.status === 'planejada' ? '🛒 Marcar comprada' : '✅ Marcar instalada'}</button>` : ''}
-      <button class="chip" data-key="cam-del-${c.id}" onclick="deleteCameraUi('${c.id}','${esc(c.label).replaceAll("'", "\\'")}')">🗑️ Excluir</button>
+      <button class="chip" data-key="cam-del-${c.id}" onclick="deleteCameraUi('${c.id}')">🗑️ Excluir</button>
     </span></div>`).join('');
 }
 async function newCamera(){
@@ -658,7 +663,7 @@ async function advanceCamera(id, status){
   $('cameraBox').textContent = r.ok ? r.camera.label + ' agora está: ' + next + '.' : 'Não salvou: ' + (r.error || 'erro desconhecido');
   if (r.ok) camerasSig = '';
   refresh(); }
-async function deleteCameraUi(id, label){
+async function deleteCameraUi(id){ const label = knownLabels.get('cam:' + id) || id;
   if (!confirm('Excluir o ponto de câmera "' + label + '"?')) return;
   const r = await api('/api/cameras/' + id, {method:'DELETE', headers:{'Content-Type':'application/json'},
     body: cmd({source:'site'})});
@@ -782,7 +787,7 @@ function renderEnergy(s){
       : (p.costTodayBrl.min === p.costTodayBrl.max ? brl(p.costTodayBrl.max)
         : brl(p.costTodayBrl.min) + '–' + brl(p.costTodayBrl.max));
     return `<div class="row"><div class="gicon">${icon}</div>
-      <div><b>${label}</b><small>${detail}</small></div>
+      <div><b>${esc(label)}</b><small>${esc(detail)}</small></div>
       <span class="src" style="font-size:13px">${cost}</span></div>`;
   };
   $('energy').innerHTML = row('well', ICONS.well) + row('irrigation', ICONS.irrigation);
@@ -956,6 +961,7 @@ async function refresh(){
   const zSig = JSON.stringify(s.zones);
   if (!zonesEditing && zSig !== zonesSig){
     zonesSig = zSig;
+    for (const z of s.zones) knownLabels.set('zone:' + z.id, z.label);
     $('zones').innerHTML = s.zones.map(z => `<div class="row ${z.valveOn ? 'on' : ''}">
       <div class="gicon">${z.valveOn ? ICONS.zoneOn : ICONS.zoneOff}</div>
       <div><b>${esc(z.label)}</b><small>${z.valveOn ? 'válvula aberta' : 'válvula fechada'}`
@@ -973,7 +979,7 @@ async function refresh(){
         </div>
         <div class="zone-actions">
           <button class="chip" onclick="saveZone('${z.id}')">💾 Salvar zona</button>
-          <button class="chip" onclick="deleteZoneUi('${z.id}', '${esc(z.label).replaceAll("'", "\\'")}')">🗑️ Excluir zona</button>
+          <button class="chip" onclick="deleteZoneUi('${z.id}')">🗑️ Excluir zona</button>
         </div>
       </details>`).join('');
   }
@@ -1039,18 +1045,18 @@ async function refresh(){
   const crit = (s.alerts || []).filter(a => a.severity === 'critico').length;
   if (s.dailyBrief){
     const b = s.dailyBrief;
-    $('alertsSummary').innerHTML = '<div class="event"><span><b>' + b.headline + '</b></span></div>'
-      + (b.actions || []).map(a => '<div class="event"><span>' + (ALERT_ICON[a.severity] || 'ℹ️') + ' ' + a.text + '</span>'
-        + (a.action ? '<span class="src">' + a.action + '</span>' : '') + '</div>').join('')
-      + ((b.facts || []).length ? '<div class="hist-stats"><span>' + b.facts.join(' · ') + '</span></div>' : '');
+    $('alertsSummary').innerHTML = '<div class="event"><span><b>' + esc(b.headline) + '</b></span></div>'
+      + (b.actions || []).map(a => '<div class="event"><span>' + (ALERT_ICON[a.severity] || 'ℹ️') + ' ' + esc(a.text) + '</span>'
+        + (a.action ? '<span class="src">' + esc(a.action) + '</span>' : '') + '</div>').join('')
+      + ((b.facts || []).length ? '<div class="hist-stats"><span>' + esc(b.facts.join(' · ')) + '</span></div>' : '');
   } else {
     $('alertsSummary').innerHTML = (s.alerts && s.alerts.length)
       ? '<div class="event"><span>' + (crit ? '🚨 ' + crit + ' alerta(s) crítico(s)' : '⚠️ ' + s.alerts.length + ' alerta(s)')
-        + ' — ' + s.alerts[0].message + '</span></div>'
+        + ' — ' + esc(s.alerts[0].message) + '</span></div>'
       : '<div class="event">Nenhum alerta agora. ✅</div>';
   }
   $('alerts').innerHTML = (s.alerts && s.alerts.length)
-    ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${a.message}</span><span class="src">${a.action}</span></div>`).join('')
+    ? s.alerts.map(a => `<div class="event"><span>${ALERT_ICON[a.severity] || '⚠️'} ${esc(a.message)}</span><span class="src">${esc(a.action)}</span></div>`).join('')
     : '<div class="event">Nenhum alerta agora. ✅</div>';
   if (s.firmware){
     const f = s.firmware;
@@ -1063,13 +1069,13 @@ async function refresh(){
   renderWaterWeek(s); renderWellCapture(s);
   const zoneName = id => (s.zones.find(z => z.id === id) || {}).label || id;
   $('schedules').innerHTML = s.schedules.map(sc => `<div class="sched">
-    <div class="time">${sc.time}</div>
-    <div><b>${zoneName(sc.zoneId)}</b><small>${sc.days.join(', ')} · ${sc.durationMin} min${sc.enabled ? '' : ' · pausada'}</small></div>
+    <div class="time">${esc(sc.time)}</div>
+    <div><b>${esc(zoneName(sc.zoneId))}</b><small>${esc(sc.days.join(', '))} · ${sc.durationMin} min${sc.enabled ? '' : ' · pausada'}</small></div>
     </div>`).join('') || '<div class="event">Nenhuma programação.</div>';
   if (s.events && s.events.length){
     $('events').innerHTML = s.events.slice(0, 8).map(e => `<div class="event">
       <time>${new Date(e.at).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})}</time>
-      <span>${e.message}</span><span class="src">${e.source}</span></div>`).join(''); }
+      <span>${esc(e.message)}</span><span class="src">${esc(e.source)}</span></div>`).join(''); }
   if (focusKey && document.activeElement === document.body){
     const el = document.querySelector(`[data-key="${focusKey}"]`); if (el) el.focus({preventScroll:true});
   }

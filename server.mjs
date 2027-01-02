@@ -33,6 +33,7 @@ import { parsePumpCommand, parseValveCommand } from './lib/bombas.mjs';
 import { validateWriteBody, COMMAND_SOURCES } from './lib/fontes.mjs';
 import { parseJsonBody, checkContentType, MAX_BODY_BYTES } from './lib/corpo.mjs';
 import { SECURITY_HEADERS, API_HEADERS } from './lib/cabecalhos.mjs';
+import { freshWriteLimiter, checkWrite, writeLimiterSummary } from './lib/limite.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -82,6 +83,8 @@ const freshState = () => {
 let state = freshState();
 let scheduleSeq = 3;
 let commandRegistry = freshCommandRegistry();
+// Limite de taxa das escritas: fora do estado, o reset do simulador não zera.
+const writeLimiter = freshWriteLimiter();
 
 
 // Agenda inteligente (rodada 2 do Codex): a central decide se a rega programada acontece.
@@ -324,6 +327,13 @@ const server = http.createServer(async (req, res) => {
   if (route === '/api/health') return send(res, 200, { ok: true, deviceOnline: state.device.online });
 
   const isWrite = ['POST', 'PATCH', 'DELETE'].includes(req.method);
+  if (isWrite) {
+    const rate = checkWrite(writeLimiter);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      return send(res, 429, { error: 'muitas escritas seguidas: aguarde e tente de novo', retryAfterSec: rate.retryAfterSec });
+    }
+  }
   if (isWrite && API_TOKEN && req.headers.authorization !== `Bearer ${API_TOKEN}`) {
     return send(res, 401, { error: 'token inválido ou ausente' });
   }
@@ -339,7 +349,7 @@ const server = http.createServer(async (req, res) => {
     writeSource = v.source;
   }
 
-  if (route === '/api/status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return send(res, 200, { ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
+  if (route === '/api/status' && req.method === 'GET') { const agenda = agendaDecision(); const alerts = deriveAlerts(state); const mode = modeSummary(state.operationMode); const maintenanceSummaryNow = maintenanceSummary(state.maintenance); const fieldSummaryNow = fieldSummary(state.fieldChecklist); return send(res, 200, { ...state, dailyBrief: dailyBrief({ alerts, agenda, mode, maintenance: maintenanceSummaryNow, field: fieldSummaryNow }), agenda, alerts, mode, scenario: scenarioSummary(state.scenarioState), weather: weatherSummary(state.weather), leak: leakSummary(state.leakDetector), contactors: contactorSummary(state.contactors, state.pumps), tariff: tariffSummary(state.tariff), cameraSummary: cameraSummary(state.cameras), fieldChecklist: fieldChecklistView(state.fieldChecklist), fieldSummary: fieldSummaryNow, wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceView(state.maintenance), maintenanceSummary: maintenanceSummaryNow, readiness: readiness({ field: fieldSummaryNow, tariff: tariffSummary(state.tariff), wellCapture: wellCaptureSummary(state.wellCapture), maintenance: maintenanceSummaryNow }), firmware: firmwareSummary(state.firmwareState, { anyPumpOn: state.pumps.well.on || state.pumps.irrigation.on }), commands: commandRegistrySummary(commandRegistry), writeRate: writeLimiterSummary(writeLimiter), historySimulated: true, historySummary: summarizeHistory(state.history), energy: estimateEnergy(state.energy), waterReport: weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()) }); }
   if (route === '/api/events' && req.method === 'GET') return send(res, 200, { events: state.events });
   if (route === '/api/report/weekly' && req.method === 'GET') return send(res, 200, weeklyReport(state.waterWeek, state.zones, state.schedules, Date.now()));
   if (route === '/api/report/weekly.csv' && req.method === 'GET') {
